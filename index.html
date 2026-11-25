@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Turn Mermaid code into clear diagrams. A private, offline editor with PNG, JPG, and PDF downloads."
+    />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'self'; worker-src blob:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Mermaid Studio — diagrams, from a few lines</title>
+  </head>
+  <body>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      class="icon-definitions"
+      aria-hidden="true"
+    >
+      <defs>
+        <symbol id="i-code" viewBox="0 0 24 24">
+          <path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24">
+          <rect x="8" y="8" width="12" height="12" rx="2" />
+          <path d="M16 8V4H4v12h4" />
+        </symbol>
+        <symbol id="i-clear" viewBox="0 0 24 24">
+          <path d="M9 4h6M4 7h16M6 7l1 14h10l1-14M10 11v6m4-6v6" />
+        </symbol>
+        <symbol id="i-play" viewBox="0 0 24 24">
+          <path d="m8 5 11 7-11 7Z" />
+        </symbol>
+        <symbol id="i-expand" viewBox="0 0 24 24">
+          <path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" />
+        </symbol>
+        <symbol id="i-fit" viewBox="0 0 24 24">
+          <path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" />
+          <rect x="7" y="7" width="10" height="10" rx="1" />
+        </symbol>
+        <symbol id="i-grid" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          <path d="M9 3v18m6-18v18M3 9h18M3 15h18" />
+        </symbol>
+        <symbol id="i-file" viewBox="0 0 24 24">
+          <path d="M14 3H5v18h14V8Zm0 0v6h5M8 14h8m-8 3h5" />
+        </symbol>
+        <symbol id="i-close" viewBox="0 0 24 24">
+          <path d="m6 6 12 12M6 18 18 6" />
+        </symbol>
+        <symbol id="i-book" viewBox="0 0 24 24">
+          <path
+            d="M12 5C8 2 3 4 3 4v15s5-2 9 1c4-3 9-1 9-1V4s-5-2-9 1Zm0 0v15"
+          />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24">
+          <path d="m5 12 4 4L19 6" />
+        </symbol>
+        <symbol id="i-reset" viewBox="0 0 24 24">
+          <path d="M4 10a8 8 0 1 1 2 8M4 4v6h6" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24">
+          <path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Zm-4 9 3 3 5-6" />
+        </symbol>
+      </defs>
+    </svg>
+    <header class="app-header">
+      <a class="brand" href="#" aria-label="Mermaid Studio home">
+        <span class="brand-mark"
+          ><svg viewBox="0 0 28 28" fill="none">
+            <path
+              d="M6 21V7l8 8 8-8v14M6 7l8 8 8-8"
+              stroke="currentColor"
+              stroke-width="2.8"
+              stroke-linejoin="round"
+            /></svg
+        ></span>
+        <span
+          >mermaid<span class="brand-light">studio</span
+          ><span class="offline-label">OFFLINE</span></span
+        >
+      </a>
+      <div class="header-actions">
+        <button
+          class="button quiet"
+          id="manual-button"
+          aria-label="Diagram manual"
+          title="Offline Mermaid syntax manual"
+        >
+          <svg class="icon"><use href="#i-file" /></svg
+          ><span>Syntax manual</span>
+        </button>
+        <button class="button quiet" id="help-button">
+          <svg class="icon"><use href="#i-book" /></svg><span>Quick guide</span>
+        </button>
+        <span class="header-divider"></span>
+        <span class="private-note"
+          ><svg class="icon"><use href="#i-shield" /></svg> Yours, on your
+          device</span
+        >
+      </div>
+    </header>
+
+    <main aria-label="Mermaid diagram editor">
+      <section class="workspace" aria-label="Diagram workspace">
+        <div class="workspace-toolbar">
+          <div class="document-title">
+            <svg class="icon"><use href="#i-file" /></svg
+            ><input
+              id="diagram-title"
+              aria-label="Diagram title"
+              value="My first diagram"
+              maxlength="80"
+            /><span class="draft-tag" id="save-status">Local draft</span>
+          </div>
+          <label class="page-theme-control">
+            <span>Page theme</span>
+            <select id="page-theme" aria-label="Page theme">
+              <option value="studio">Studio</option>
+              <option value="ocean">Ocean</option>
+              <option value="forest">Forest</option>
+              <option value="sand">Sand</option>
+              <option value="midnight">Midnight</option>
+            </select>
+          </label>
+          <div class="document-actions">
+            <button
+              type="button"
+              id="file-panel-toggle"
+              class="button secondary"
+              aria-label="Toggle file folders"
+              aria-controls="file-browser"
+              aria-expanded="true"
+            >
+              Files
+            </button>
+            <button
+              type="button"
+              class="button secondary"
+              id="file-save"
+              disabled
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              class="button secondary"
+              id="file-save-as"
+              disabled
+            >
+              Save As
+            </button>
+            <button class="button primary" id="download-button" disabled>
+              <svg class="icon"><use href="#i-download" /></svg>Download diagram
+            </button>
+          </div>
+        </div>
+
+        <div class="workspace-body">
+          <div class="files-rail" aria-label="Workspace panels">
+            <button
+              type="button"
+              id="file-rail-toggle"
+              class="icon-button"
+              aria-label="Toggle file sidebar"
+              aria-controls="file-browser"
+              aria-expanded="true"
+              title="Hide file folders"
+            >
+              <svg class="icon" viewBox="0 0 24 24">
+                <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3Z" />
+              </svg>
+            </button>
+          </div>
+          <aside
+            class="file-sidebar"
+            id="file-browser"
+            aria-label="File folders"
+          >
+            <div class="files-content">
+              <div class="files-toolbar">
+                <button type="button" id="file-new" class="button secondary">
+                  New diagram</button
+                ><button
+                  type="button"
+                  id="file-refresh"
+                  class="icon-button"
+                  aria-label="Refresh file folders"
+                  title="Refresh folders"
+                >
+                  <svg class="icon"><use href="#i-reset" /></svg>
+                </button>
+                <button
+                  type="button"
+                  id="file-collapse"
+                  class="icon-button"
+                  aria-label="Collapse file folders"
+                  title="Collapse file folders to the left"
+                >
+                  <svg class="icon" viewBox="0 0 24 24">
+                    <path d="m14 6-6 6 6 6" />
+                  </svg>
+                </button>
+              </div>
+              <nav class="file-folders" aria-label="Diagram files">
+                <section>
+                  <h2>Drafts <span id="draft-count">0</span></h2>
+                  <div id="draft-list" class="file-list"></div>
+                  <button
+                    type="button"
+                    id="draft-show-more"
+                    class="file-show-more"
+                    aria-haspopup="dialog"
+                    aria-controls="file-browser-dialog"
+                    aria-label="Show more drafts"
+                  >
+                    Show more
+                  </button>
+                </section>
+                <section>
+                  <h2>Saved <span id="saved-count">0</span></h2>
+                  <div id="saved-list" class="file-list"></div>
+                  <button
+                    type="button"
+                    id="saved-show-more"
+                    class="file-show-more"
+                    aria-haspopup="dialog"
+                    aria-controls="file-browser-dialog"
+                    aria-label="Show more saved files"
+                  >
+                    Show more
+                  </button>
+                </section>
+              </nav>
+              <p id="storage-location" class="storage-location"></p>
+            </div>
+          </aside>
+          <div class="split-workspace">
+            <section class="editor-panel" aria-label="Source editor">
+              <div class="panel-heading editor-heading">
+                <span class="panel-title"
+                  ><svg class="icon"><use href="#i-code" /></svg>Code<span
+                    class="file-extension"
+                    >.mmd</span
+                  ></span
+                >
+                <div class="editor-actions">
+                  <button
+                    id="clear-button"
+                    class="button editor-clear"
+                    aria-label="Clear editor"
+                    title="Clear editor (Ctrl/Cmd+Z to undo)"
+                  >
+                    <svg class="icon"><use href="#i-clear" /></svg>Clear
+                  </button>
+                  <button
+                    id="import-button"
+                    class="icon-button"
+                    title="Open a Mermaid file"
+                    aria-label="Open a Mermaid file"
+                  >
+                    <svg class="icon"><use href="#i-file" /></svg></button
+                  ><button
+                    id="copy-button"
+                    class="icon-button"
+                    title="Copy code"
+                    aria-label="Copy code"
+                  >
+                    <svg class="icon"><use href="#i-copy" /></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="editor-options">
+                <label for="example-select">Start with</label
+                ><select id="example-select">
+                  <option value="custom" hidden>Your code</option>
+                  <option value="flowchart">Flowchart</option>
+                  <option value="sequence">Sequence diagram</option>
+                  <option value="class">Class diagram</option>
+                  <option value="state">State diagram</option>
+                  <option value="er">Entity relationship</option>
+                  <option value="gantt">Gantt chart</option></select
+                ><button
+                  id="reset-button"
+                  class="icon-button"
+                  aria-label="Reset to flowchart example"
+                  title="Reset to flowchart example"
+                >
+                  <svg class="icon"><use href="#i-reset" /></svg>
+                </button>
+              </div>
+              <div id="code-editor"></div>
+              <div id="error-panel" class="error-panel" role="alert" hidden>
+                <strong>Let’s check that syntax.</strong>
+                <pre id="error-message"></pre>
+              </div>
+              <div class="editor-footer">
+                <label class="switch-label"
+                  ><input type="checkbox" id="auto-render" checked /><span
+                    class="switch"
+                  ></span
+                  >Live preview</label
+                ><button id="render-button" class="button render-button">
+                  <svg class="icon"><use href="#i-play" /></svg>Render<span
+                    class="keyboard-hint"
+                    >⌘ ↵</span
+                  >
+                </button>
+              </div>
+            </section>
+
+            <div
+              id="split-divider"
+              class="split-divider"
+              role="separator"
+              tabindex="0"
+              aria-label="Resize editor and preview"
+              aria-orientation="vertical"
+              aria-controls="code-editor diagram"
+              aria-valuemin="20"
+              aria-valuemax="80"
+              aria-valuenow="40"
+              title="Drag to resize editor and preview"
+            ></div>
+            <section class="preview-panel" aria-label="Diagram preview">
+              <div class="panel-heading">
+                <span class="panel-title"
+                  ><svg class="icon"><use href="#i-grid" /></svg>Preview</span
+                >
+                <div class="preview-actions">
+                  <span class="theme-label">Theme</span
+                  ><select id="theme-select" aria-label="Diagram theme">
+                    <option value="studio">Studio</option>
+                    <option value="default">Classic</option>
+                    <option value="forest">Forest</option>
+                    <option value="dark">Dark</option></select
+                  ><span class="small-divider"></span
+                  ><button
+                    type="button"
+                    id="svg-source-button"
+                    class="icon-button"
+                    aria-label="View SVG code"
+                    title="View or copy SVG code"
+                    disabled
+                  >
+                    <svg class="icon"><use href="#i-code" /></svg></button
+                  ><button
+                    id="fullscreen-button"
+                    class="icon-button"
+                    aria-label="Expand preview"
+                    title="Expand preview"
+                  >
+                    <svg class="icon"><use href="#i-expand" /></svg>
+                  </button>
+                </div>
+              </div>
+              <div id="preview-canvas" class="preview-canvas dotted">
+                <span class="canvas-caption">YOUR IDEAS, CONNECTED</span>
+                <div id="diagram-stage"><div id="diagram"></div></div>
+                <div id="empty-state" class="empty-state" hidden>
+                  <svg class="icon"><use href="#i-code" /></svg>
+                  <h2>Every diagram starts with a line.</h2>
+                  <p>Write some Mermaid code or choose an example.</p>
+                </div>
+                <div class="canvas-controls">
+                  <button
+                    id="zoom-out"
+                    class="icon-button"
+                    aria-label="Zoom out"
+                  >
+                    −</button
+                  ><output id="zoom-value">100%</output
+                  ><button
+                    id="zoom-in"
+                    class="icon-button"
+                    aria-label="Zoom in"
+                  >
+                    +</button
+                  ><span class="small-divider"></span
+                  ><button
+                    id="fit-button"
+                    class="icon-button"
+                    aria-label="Fit diagram"
+                    title="Fit diagram"
+                  >
+                    <svg class="icon"><use href="#i-fit" /></svg></button
+                  ><button
+                    id="grid-button"
+                    class="icon-button active"
+                    aria-label="Toggle canvas grid"
+                    aria-pressed="true"
+                    title="Toggle canvas grid"
+                  >
+                    <svg class="icon"><use href="#i-grid" /></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="preview-footer">
+                <span class="render-state"
+                  ><span id="status-dot" class="status-dot"></span
+                  ><span id="render-status" role="status" aria-live="polite"
+                    >Loading editor…</span
+                  ></span
+                ><span id="diagram-size"></span>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="workspace-bottom">
+          <span
+            ><svg class="icon"><use href="#i-shield" /></svg>100% offline. Your
+            code stays with you.</span
+          ><span id="file-status" role="status" aria-live="polite"
+            >Loading file folders…</span
+          ><span id="active-file-label"></span
+          ><span id="code-stats">Mermaid syntax</span>
+        </div>
+      </section>
+    </main>
+
+    <dialog
+      id="file-browser-dialog"
+      class="file-browser-dialog"
+      aria-labelledby="file-browser-title"
+    >
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">YOUR DIAGRAMS</p>
+          <h2 id="file-browser-title">Browse files</h2>
+        </div>
+        <button
+          type="button"
+          class="icon-button close-dialog"
+          aria-label="Close file browser"
+        >
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div class="file-browser-tabs" role="tablist" aria-label="File folders">
+        <button
+          type="button"
+          id="draft-browse-tab"
+          role="tab"
+          aria-controls="draft-browse-panel"
+          aria-selected="true"
+        >
+          Drafts
+        </button>
+        <button
+          type="button"
+          id="saved-browse-tab"
+          role="tab"
+          aria-controls="saved-browse-panel"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Saved
+        </button>
+      </div>
+      <p id="file-browser-error" class="export-error" role="alert"></p>
+      <section
+        id="draft-browse-panel"
+        class="file-browser-panel"
+        role="tabpanel"
+        aria-labelledby="draft-browse-tab"
+      >
+        <input
+          type="search"
+          id="draft-search"
+          class="file-search"
+          aria-label="Search drafts"
+          placeholder="Search draft titles or original filenames…"
+          maxlength="100"
+        />
+        <div
+          id="draft-browse-list"
+          class="file-list"
+          aria-label="Draft files"
+        ></div>
+        <div class="file-page-controls">
+          <button
+            type="button"
+            id="draft-previous"
+            aria-label="Previous drafts page"
+          >
+            Previous</button
+          ><span id="draft-page" role="status"></span
+          ><button type="button" id="draft-next" aria-label="Next drafts page">
+            Next
+          </button>
+        </div>
+      </section>
+      <section
+        id="saved-browse-panel"
+        class="file-browser-panel"
+        role="tabpanel"
+        aria-labelledby="saved-browse-tab"
+        hidden
+      >
+        <input
+          type="search"
+          id="saved-search"
+          class="file-search"
+          aria-label="Search saved files"
+          placeholder="Search saved filenames…"
+          maxlength="100"
+        />
+        <div
+          id="saved-browse-list"
+          class="file-list"
+          aria-label="Saved files"
+        ></div>
+        <div class="file-page-controls">
+          <button
+            type="button"
+            id="saved-previous"
+            aria-label="Previous saved files page"
+          >
+            Previous</button
+          ><span id="saved-page" role="status"></span
+          ><button
+            type="button"
+            id="saved-next"
+            aria-label="Next saved files page"
+          >
+            Next
+          </button>
+        </div>
+      </section>
+      <p class="file-browser-hint">
+        Select a file to edit. Saved files open as a working draft.
+      </p>
+    </dialog>
+
+    <dialog id="file-save-dialog" aria-labelledby="file-save-title">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">SAVE YOUR MERMAID SOURCE</p>
+          <h2 id="file-save-title">Save diagram as</h2>
+        </div>
+        <button
+          type="button"
+          class="icon-button close-dialog"
+          aria-label="Close Save As"
+        >
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <p class="dialog-copy">
+        Choose a name for the file in Saved. Your draft is removed after the
+        file is saved successfully.
+      </p>
+      <form id="save-file-form">
+        <label class="field-label" for="save-file-name">File name</label>
+        <div class="filename-field">
+          <input
+            id="save-file-name"
+            required
+            maxlength="84"
+            autocomplete="off"
+            placeholder="my-diagram"
+          /><span>.mmd</span>
+        </div>
+        <p id="save-file-error" class="export-error" role="alert"></p>
+        <div class="save-file-actions">
+          <button type="button" class="button secondary close-dialog">
+            Cancel</button
+          ><button type="submit" id="save-file-confirm" class="button primary">
+            Save file
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="manual-dialog" aria-labelledby="manual-title">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">BUNDLED REFERENCE · NO INTERNET NEEDED</p>
+          <h2 id="manual-title">Mermaid syntax manual</h2>
+        </div>
+        <button
+          class="icon-button close-dialog"
+          aria-label="Close syntax manual"
+        >
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div class="manual-toolbar">
+        <input
+          type="search"
+          id="manual-search"
+          aria-label="Search the manual"
+          placeholder="Search diagram types, keywords, or syntax…"
+        />
+        <button class="button secondary" id="manual-download">
+          Save manual (.md)
+        </button>
+      </div>
+      <p
+        id="manual-status"
+        class="manual-status"
+        role="status"
+        aria-live="polite"
+      ></p>
+      <div class="manual-layout">
+        <nav id="manual-contents" aria-label="Syntax manual contents"></nav>
+        <article
+          id="manual-content"
+          tabindex="0"
+          aria-label="Mermaid syntax reference"
+        ></article>
+        <p id="manual-no-results" hidden>
+          No matching sections. Try a diagram name or a shorter keyword.
+        </p>
+      </div>
+    </dialog>
+
+    <dialog id="svg-dialog" aria-labelledby="svg-title">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">SCALABLE VECTOR SOURCE</p>
+          <h2 id="svg-title">SVG code</h2>
+        </div>
+        <button
+          type="button"
+          class="icon-button close-dialog"
+          aria-label="Close SVG code"
+        >
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <p class="dialog-copy">
+        The complete diagram and its styles, ready to copy into an SVG file.
+      </p>
+      <textarea
+        id="svg-code"
+        aria-label="SVG code"
+        readonly
+        spellcheck="false"
+        wrap="soft"
+      ></textarea>
+      <p
+        id="svg-copy-status"
+        class="manual-status"
+        role="status"
+        aria-live="polite"
+      ></p>
+      <div class="save-file-actions">
+        <button type="button" id="svg-copy-button" class="button secondary">
+          <svg class="icon"><use href="#i-copy" /></svg>Copy SVG code</button
+        ><button type="button" id="svg-download-button" class="button primary">
+          <svg class="icon"><use href="#i-download" /></svg>Download SVG
+        </button>
+      </div>
+    </dialog>
+
+    <dialog id="export-dialog" aria-labelledby="export-title">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">READY TO SHARE</p>
+          <h2 id="export-title">Take your diagram with you.</h2>
+        </div>
+        <button
+          class="icon-button close-dialog"
+          aria-label="Close download dialog"
+        >
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <p class="dialog-copy">
+        A clean export of your complete diagram, at any zoom.
+      </p>
+      <form id="export-form">
+        <fieldset class="format-picker">
+          <legend>File format</legend>
+          <label
+            ><input
+              type="radio"
+              name="format"
+              value="png"
+              aria-label="PNG"
+              checked
+            /><span
+              ><strong>PNG</strong><small>Crisp & versatile</small></span
+            ></label
+          ><label
+            ><input
+              type="radio"
+              name="format"
+              value="jpg"
+              aria-label="JPG"
+            /><span
+              ><strong>JPG</strong><small>Easy to share</small></span
+            ></label
+          ><label
+            ><input
+              type="radio"
+              name="format"
+              value="pdf"
+              aria-label="PDF"
+            /><span
+              ><strong>PDF</strong><small>Print-ready page</small></span
+            ></label
+          >
+          <label
+            ><input
+              type="radio"
+              name="format"
+              value="svg"
+              aria-label="SVG"
+            /><span
+              ><strong>SVG</strong><small>Scalable vector</small></span
+            ></label
+          >
+        </fieldset>
+        <label class="field-label" for="export-filename">File name</label>
+        <div class="filename-field">
+          <input
+            id="export-filename"
+            value="my-diagram"
+            maxlength="100"
+            required
+          /><span id="filename-extension">.png</span>
+        </div>
+        <div class="export-settings">
+          <div id="export-quality-options">
+            <label class="field-label" for="export-scale">Image quality</label
+            ><select id="export-scale">
+              <option value="1">Standard · 1×</option>
+              <option value="2" selected>High resolution · 2×</option>
+              <option value="3">Extra sharp · 3×</option>
+            </select>
+          </div>
+          <label class="transparency-label"
+            ><input id="transparent-background" type="checkbox" />Transparent
+            background<span>PNG or SVG</span></label
+          >
+        </div>
+        <p class="export-hint" id="export-hint">
+          Includes the full diagram with a little breathing room.
+        </p>
+        <p id="export-error" class="export-error" role="alert" hidden></p>
+        <button
+          class="button primary export-submit"
+          id="confirm-export"
+          type="submit"
+        >
+          <svg class="icon"><use href="#i-download" /></svg>Download PNG
+        </button>
+      </form>
+    </dialog>
+
+    <dialog id="help-dialog" aria-labelledby="help-title">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">A LITTLE GUIDANCE</p>
+          <h2 id="help-title">Your ideas, in Mermaid.</h2>
+        </div>
+        <button class="icon-button close-dialog" aria-label="Close quick guide">
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <p class="dialog-copy">
+        Start with a diagram type, then describe the connections. The preview
+        updates as you type.
+      </p>
+      <div class="guide-example">
+        <code
+          >flowchart LR<br />
+          A[An idea] --&gt; B{Ready?}<br />
+          B --&gt;|Yes| C[Make it happen]</code
+        >
+      </div>
+      <div class="guide-grid">
+        <div><code>[Text]</code><span>Rectangle</span></div>
+        <div><code>{Text}</code><span>Decision</span></div>
+        <div><code>(Text)</code><span>Rounded node</span></div>
+        <div><code>--&gt;</code><span>Connection</span></div>
+        <div><code>--&gt;|Label|</code><span>Labeled connection</span></div>
+        <div><code>%% comment</code><span>A note in your code</span></div>
+      </div>
+      <p class="guide-note">
+        Choose an example to explore flowcharts, sequences, classes, states,
+        relationships, or Gantt charts. Use <kbd>Ctrl / ⌘</kbd> +
+        <kbd>Enter</kbd> to render, and <kbd>Ctrl / ⌘</kbd> + <kbd>Z</kbd> to
+        undo.
+      </p>
+      <p class="guide-note">
+        Open or paste <code>.mmd</code> files using the file icon. Your latest
+        draft is saved in this browser when storage is available. Keep a copy of
+        important source code. Remote images and external fonts are blocked so
+        the app stays offline.
+      </p>
+      <button id="save-source-button" class="button secondary">
+        <svg class="icon"><use href="#i-download" /></svg>Save Mermaid source
+        (.mmd)
+      </button>
+    </dialog>
+    <input
+      id="file-input"
+      type="file"
+      accept=".mmd,.mermaid,.txt,text/plain"
+      hidden
+    />
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
