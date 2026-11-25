@@ -64,12 +64,15 @@ test("dragging the divider adjusts editor and preview widths without changing co
   }
 });
 
-test("file folders collapse to make room and the preference survives reload", async ({
+test("the sidebar toggle replaces the toolbar Files button and remembers visibility", async ({
   page,
 }) => {
   await openOffline(page);
+  await expect(
+    page.locator(".document-actions").getByText("Files", { exact: true }),
+  ).toHaveCount(0);
   const toggle = page.getByRole("button", {
-    name: "Toggle file folders",
+    name: "Toggle file sidebar",
     exact: true,
   });
   const before = await page.locator(".preview-panel").boundingBox();

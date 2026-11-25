@@ -21,10 +21,12 @@ import { setupManual } from "./manual.js";
 import { setupDocuments } from "./documents.js";
 import { setupLayout } from "./layout.js";
 import { setupAppearance } from "./appearance.js";
+import { setupProfile } from "../shared/profile-client.js";
 import { themeOptions } from "../shared/theme-options.js";
 import brandIcon from "../shared/mermaid-code2graph.png?inline";
 import "./style.css";
-import "./appearance.css";
+import "../shared/page-themes.css";
+import "../shared/profile.css";
 
 const $ = (id) => document.getElementById(id);
 $("brand-mark").src = brandIcon;
@@ -52,6 +54,7 @@ setupAppearance(accountThemes ? {
   initialTheme: accountThemes[0],
   onChange: (value) => saveThemePreference("pageTheme", value),
 } : undefined);
+setupProfile();
 const storageKey = "mermaid-studio-offline-v1";
 let draft;
 try {
@@ -719,17 +722,22 @@ if (location.protocol !== "file:") {
     if (saveBrowserBackup()) documents.allowUnload();
   });
   const signOut = $("workspace-sign-out");
+  const adminLink = $("admin-panel-link");
+  adminLink.addEventListener("click", async (event) => {
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    await themeWrites;
+    location.assign(adminLink.href);
+  });
   fetch("/api/auth/session", { cache: "no-store" })
     .then((response) => response.ok ? response.json() : null)
     .then((session) => {
       if (!session?.username) return;
       const username = $("workspace-username");
       username.textContent = `Hello, ${session.username}!`;
-      username.title = `Signed in as ${session.username}`;
-      username.hidden = false;
       username.closest(".app-header").classList.add("signed-in");
       signOut.hidden = false;
-      $("admin-panel-link").hidden = session.role !== "admin";
+      adminLink.hidden = session.role !== "admin";
       window.addEventListener("pageshow", (event) => {
         if (event.persisted) location.reload();
       });

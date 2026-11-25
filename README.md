@@ -14,7 +14,7 @@ npm run build
 npm run start
 ```
 
-Open **http://127.0.0.1:5173**. The service runs only on your computer and works without internet after setup. It asks you to sign in before opening the editor or accessing the disk workspace:
+Open **http://127.0.0.1:5173**. By default the service listens only on your computer and works without internet after setup. It asks you to sign in before opening the editor or accessing the disk workspace:
 
 ```text
 data/
@@ -32,13 +32,17 @@ After saving, the workpad shows the clean saved file. Its next edit creates a ne
 
 Each sidebar folder shows up to five files and its total count. **Show more** opens a larger file picker on the corresponding **Drafts** or **Saved** tab. Search filters the whole folder, with 25 matches per page and Previous/Next controls. Saved files are sorted by filename; drafts show the most recently edited first. Saved-file search matches filenames; draft search matches titles and original filenames. Searches ignore case and run locally. Selecting a file closes the picker and opens it in the editor. Listings load only filenames and metadata; diagram code is loaded when opened.
 
-Use the sidebar's **left chevron** to collapse the file folders into a slim IDE-style rail on the left. Click the rail's **folder icon** to reopen them. **Files** in the workpad toolbar controls the same panel. Drag the divider between Code and Preview to adjust their widths; the focused divider also accepts Left/Right arrow keys and Home/End. The browser remembers the width ratio and sidebar preference when local storage is available. Narrow screens stack the editor and preview and initially hide the sidebar.
+Use the sidebar's **left chevron** to collapse the file folders into a slim IDE-style rail on the left. Click the rail's **folder icon** to reopen them. Drag the divider between Code and Preview to adjust their widths; the focused divider also accepts Left/Right arrow keys and Home/End. The browser remembers the width ratio and sidebar preference when local storage is available. Narrow screens stack the editor and preview and initially hide the sidebar.
 
 The local data folders include 60 saved **Demo** diagrams and 30 **Demo** drafts for testing the file browser. Fifteen drafts are edited copies of saved demos, so you can try Save and Save As. Search for `Demo`, `Flowchart`, `Timeline`, or `Payment` to explore the samples. Existing diagram files are preserved.
 
 If an original file changes on disk after a draft was opened, Save refuses to overwrite those changes. Use Save As to preserve both versions. Do not edit or delete a draft's metadata file; keep the `.mmd` and `.json` pair together. The `data` directory is ignored by Git.
 
 The server defaults to port 5173; `npm run start -- --port 5175` selects another port. Set `MERMAID_DATA_DIR` to a separate directory before starting if you want another storage location. Stop the service with **Ctrl+C**. If an earlier Vite process is still running on the port, stop it and run the updated command again.
+
+For access over a private network, start the service with `npm run start -- --host auto --https`. It prints the current IPv4 URLs for your computer's network interfaces. Open the URL for the network that can reach your computer.
+
+HTTPS requires `openssl` on your `PATH`. On first use, the service creates a local certificate authority under the workspace data directory. Trust its public certificate, `tls/ca/mermaid-ca.pem`, once on each client. The service reissues the server certificate under the same authority a few seconds after an IP change and prints the updated URLs. Keep the authority's private key on the server.
 
 ## Administrator and user setup
 
@@ -149,7 +153,7 @@ That HTML file contains the renderer, editor, manual, styles, and export librari
 3. Choose a theme; zoom, fit, or expand the preview as needed.
 4. Select **Download diagram**, choose **PNG**, **JPG**, **PDF**, or **SVG**, set a filename and image quality where applicable, then download.
 
-Use **Page theme** in the workpad toolbar to choose the overall application's look and feel. **Studio** is the original lavender style; **Ocean** uses cool blues; **Forest** uses greens; **Sand** uses warm paper and copper; **Midnight** uses dark surfaces and soft violet accents. The selection applies immediately to the header, editor, file browser, controls, dialogs, and manual. The **Diagram theme** menu in Preview controls diagram colors separately. The local service saves both selections to your account and restores them the next time you sign in. The standalone HTML remembers themes in browser storage when available.
+Click the profile icon or your username in the header to open the **User Profile** pane. Choose **Page theme** there in the editor, Admin Console, or Audit logs. **Studio** uses lavender, **Ocean** uses cool blues, **Forest** uses greens, **Sand** uses warm paper and copper, **Midnight** uses dark blue and violet, and **Darcula** uses charcoal and amber. The **Diagram theme** menu in Preview controls diagram colors separately. The local service saves both selections to your account. The standalone HTML remembers themes in browser storage when available. When signed in, use **Sign out** in the profile pane.
 
 The preview grid uses larger, higher-contrast dots in light and dark diagram themes. The grid button beside the zoom controls hides or shows it.
 
@@ -219,6 +223,16 @@ Open **http://127.0.0.1:5173**. The launcher uses the supplied Node.js runtime a
 
 To use a different port, pass `--port` to the launcher in a terminal. For example, run `./Start.command --port 5180` on macOS and open **http://127.0.0.1:5180**.
 
+Pass `--host auto` to the launcher to enable network access and print the current IPv4 URLs. Add `--https` to issue certificates with the local authority in the data directory. The system needs `openssl` on its `PATH` for HTTPS.
+
+On macOS, run the following from the folder containing `Start.command`.
+
+```sh
+./Start.command --host auto --https
+```
+
+From the extracted bundle root, run `./data/Start.command --host auto --https` or `./workspace/data/Start.command --host auto --https`, depending on the `--data-dir` used to build the bundle. Open the HTTPS URL printed in the terminal.
+
 Source files:
 
 - `src/main.js`: editor, rendering, local draft, preview, and controls.
@@ -227,7 +241,7 @@ Source files:
 - `src/manual.js`: embedded syntax reference, local search, navigation, and copying.
 - `src/documents.js`: disk-backed drafts, saved-file navigation, autosave, and Save/Save As.
 - `src/layout.js`: draggable panes and collapsible file folders with remembered preferences.
-- `src/appearance.js` and `src/appearance.css`: the overall page-theme menu, palette definitions, and remembered selection.
+- `src/appearance.js` and `shared/page-themes.css`: the page-theme control, shared palettes, and remembered selection.
 - `server.mjs` and `server/`: local HTTP service and validated filesystem operations.
 - `server/accounts.js`, `server/auth.js`, and `server/account-*.js`: account storage, TOTP enrollment, sessions, and account pages.
 - `src/style.css` and `index.html`: responsive interface.
@@ -236,7 +250,7 @@ Source files:
 - `tests/manual.spec.js`: offline manual, complete family coverage, and example rendering.
 - `tests/workspace.spec.js`: file-workflow browser tests with physical disk checks.
 - `tests/layout.spec.js`: pane resizing and sidebar preference checks.
-- `tests/appearance.spec.js`: all five page themes, diagram independence, preference recovery, and narrow-screen checks.
+- `tests/appearance.spec.js`: all six page themes, diagram independence, preference recovery, and narrow-screen checks.
 - `tests/svg.spec.js`: SVG downloads, markup, background, and narrow-screen controls.
 - `tests/workspace-store.test.js` and `tests/server.test.js`: local storage and API boundary tests.
 - `tests/auth.spec.js`: browser sign-in, QR decoding, admin enrollment, and sign-out.

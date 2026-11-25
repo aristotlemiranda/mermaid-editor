@@ -76,7 +76,7 @@ test("normal preview remains visible in a shorter desktop window", async ({
   await expect(page.locator("#diagram svg")).toBeInViewport({ ratio: 0.9 });
 });
 
-test("workpad fills at least 80 percent of the viewport and stays centered", async ({
+test("workpad spans the full viewport width on desktop and mobile", async ({
   page,
 }) => {
   for (const [width, height] of [
@@ -93,7 +93,7 @@ test("workpad fills at least 80 percent of the viewport and stays centered", asy
     expect(
       box.width,
       `${width}×${height} workspace width`,
-    ).toBeGreaterThanOrEqual(width * 0.8);
+    ).toBe(width);
     expect(
       box.height,
       `${width}×${height} workspace height`,
@@ -106,7 +106,7 @@ test("workpad fills at least 80 percent of the viewport and stays centered", asy
       box.y + box.height,
       "Workspace stays inside the window",
     ).toBeLessThanOrEqual(height);
-    expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThan(1);
+    expect(box.x, `${width}×${height} workspace left edge`).toBe(0);
     expect(
       Math.abs(box.y + box.height / 2 - (main.y + main.height / 2)),
     ).toBeLessThan(1);

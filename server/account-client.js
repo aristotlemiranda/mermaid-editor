@@ -1,14 +1,18 @@
+import { setupProfile } from "/profile-client.js";
+
 const $ = (id) => document.getElementById(id);
 const pageError = $("page-error");
+setupProfile();
 
 function showError(element, message = "") {
   element.textContent = message;
   element.hidden = !message;
 }
 
-async function request(path, body, method = body === undefined ? "GET" : "POST") {
+async function request(path, body, method = body === undefined ? "GET" : "POST", { keepalive } = {}) {
   const response = await fetch(path, {
     method,
+    keepalive,
     ...(body === undefined ? {} : {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -34,6 +38,24 @@ function action(button, eventName, task, error = pageError) {
       submit.disabled = false;
     }
   });
+}
+
+let pendingTheme;
+const themeSelect = $("page-theme");
+if (themeSelect) {
+  const root = document.documentElement;
+  action(themeSelect, "change", async () => {
+    pendingTheme = request("/api/auth/preferences", { pageTheme: themeSelect.value }, "PATCH", { keepalive: true });
+    try {
+      const { pageTheme } = await pendingTheme;
+      root.dataset.pageTheme = pageTheme;
+    } catch (error) {
+      themeSelect.value = root.dataset.pageTheme;
+      throw error;
+    } finally {
+      pendingTheme = undefined;
+    }
+  }, $("profile-theme-error"));
 }
 
 const loginForm = $("login-form");
@@ -166,6 +188,7 @@ if (loginForm) {
 const signOut = $("sign-out");
 if (signOut) {
   action(signOut, "click", async () => {
+    await pendingTheme?.catch(() => {});
     await request("/api/auth/logout", {});
     location.replace("/login");
   });

@@ -8,7 +8,6 @@ const minuteMs = 60 * 1000;
 const setupLifetime = 10 * 60 * 1000;
 const attemptWindow = 60 * 1000;
 const maxFailedAttempts = 10;
-const cookieAttributes = "Path=/; HttpOnly; SameSite=Strict";
 
 function invalidLogin() {
   return new WorkspaceError(401, "INVALID_LOGIN", "The credentials or authenticator code are invalid.");
@@ -35,6 +34,10 @@ function attemptLimit(now) {
 
 function sessionCookie(request) {
   return `mermaid_session_${request.socket.localPort}`;
+}
+
+function sessionCookieAttributes(request) {
+  return `Path=/; HttpOnly; SameSite=Strict${request.socket.encrypted ? "; Secure" : ""}`;
 }
 
 function sessionToken(request) {
@@ -101,7 +104,7 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
     }
     const session = { identity, tokenHash, expiresAt, renewUntil };
     sessions.set(tokenHash, session);
-    response.setHeader("Set-Cookie", `${sessionCookie(request)}=${token}; ${cookieAttributes}; Max-Age=${Math.ceil((renewUntil - timestamp) / 1000)}`);
+    response.setHeader("Set-Cookie", `${sessionCookie(request)}=${token}; ${sessionCookieAttributes(request)}; Max-Age=${Math.ceil((renewUntil - timestamp) / 1000)}`);
     return session;
   }
 
@@ -150,7 +153,7 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
         sessions.delete(session.tokenHash);
         audit.record(session.identity, "logout");
       }
-      response.setHeader("Set-Cookie", `${sessionCookie(request)}=; ${cookieAttributes}; Max-Age=0`);
+      response.setHeader("Set-Cookie", `${sessionCookie(request)}=; ${sessionCookieAttributes(request)}; Max-Age=0`);
       return send(200, {});
     }
     if (method === "POST" && ["/api/auth/login", "/api/auth/admin-login"].includes(path)) {

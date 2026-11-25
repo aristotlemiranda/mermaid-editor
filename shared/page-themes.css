@@ -73,6 +73,7 @@
   --page-accent-hover: #cbbaff;
   --page-accent-soft: #34344c;
   --page-on-accent: #191329;
+  --page-danger-text: #f9a8b4;
   --page-editor: #101722;
   --page-editor-raised: #1a2434;
   --page-editor-text: #d6e3f4;
@@ -82,44 +83,25 @@
   --page-grid-ink: #a4a8c6;
   color-scheme: dark;
 }
-
-.page-theme-control {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 8px;
-  color: var(--page-muted, #797b8b);
-  font-size: 12px;
-}
-.page-theme-control select {
-  min-width: 112px;
-  font-size: 12px;
-}
-dialog,
-.filename-field input,
-#manual-search {
-  background-color: var(--page-surface, #ffffff);
-}
-input,
-select {
-  accent-color: var(--purple);
-}
-@media (max-width: 1050px) {
-  .page-theme-control > span {
-    display: none;
-  }
-}
-@media (max-width: 720px) {
-  .document-title {
-    flex: 1;
-    min-width: 120px;
-  }
-  .document-title input {
-    flex: 1;
-    width: 0;
-  }
-  .document-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
+:root[data-page-theme="darcula"] {
+  --page-bg: #292929;
+  --page-surface: #383836;
+  --page-soft: #403d38;
+  --page-rail: #302f2d;
+  --page-text: #e4e0d9;
+  --page-muted: #b9b2a8;
+  --page-border: #55514c;
+  --page-accent: #f4a45a;
+  --page-accent-hover: #f8b97c;
+  --page-accent-soft: #4f3d2d;
+  --page-on-accent: #24211c;
+  --page-danger-text: #f8a9a1;
+  --page-editor: #232323;
+  --page-editor-raised: #30302e;
+  --page-editor-text: #c2cbd3;
+  --page-editor-border: var(--page-editor-raised);
+  --page-editor-muted: #a4a097;
+  --page-selection: #3b5266;
+  --page-grid-ink: #b8a795;
+  color-scheme: dark;
 }
