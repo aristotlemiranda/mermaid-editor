@@ -33,6 +33,10 @@ test("opens directly from disk offline and renders edits", async ({ page }) => {
     if (/^https?:/.test(request.url())) requests.push(request.url());
   });
   await openOffline(page);
+  await expect(page).toHaveTitle("Mermaid Code2Graph");
+  const brand = page.getByRole("link", { name: "Mermaid Code2Graph home" });
+  await expect(brand.locator("img")).toHaveJSProperty("naturalWidth", 128);
+  await expect(brand.locator("strong")).toHaveText(["C", "2", "G"]);
   await setCode(
     page,
     "flowchart LR\n  A[Offline input] --> B{Valid code?}\n  B -->|Yes| C[Rendered locally]",

@@ -1,6 +1,7 @@
 import {
   closeSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -14,7 +15,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const defaultDataDir = fileURLToPath(new URL("../data", import.meta.url));
+export const defaultDataDir = fileURLToPath(new URL("../data", import.meta.url));
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const maxCodeLength = 50000;
@@ -147,7 +148,7 @@ function listQuery(value = "") {
   return value.trim().toLowerCase();
 }
 
-function atomicWrite(path, content) {
+export function atomicWrite(path, content, { replace = true } = {}) {
   const temporary = join(dirname(path), `.workspace-${randomUUID()}.tmp`);
   let descriptor;
   try {
@@ -156,7 +157,8 @@ function atomicWrite(path, content) {
     fsyncSync(descriptor);
     closeSync(descriptor);
     descriptor = undefined;
-    renameSync(temporary, path);
+    if (replace) renameSync(temporary, path);
+    else linkSync(temporary, path);
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
     try {

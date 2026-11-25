@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Changed: The application is now Mermaid Code2Graph, with a larger mermaid icon inspired by graph nodes and a wordmark that emphasizes C, 2, and G.
+
+- Added: Five selectable themes for the overall app, with a remembered Page theme menu; see `page-themes-changelog.md`.
 - Changed: Enlarged preview grid dots and increased their contrast in light and dark themes so the grid is easier to see.
 - Changed: Long lines in the SVG code viewer wrap to the available width while copied and downloaded SVG markup stays unchanged.
 - Added: A draggable divider for adjusting editor and preview widths, with keyboard controls and remembered layout preferences.

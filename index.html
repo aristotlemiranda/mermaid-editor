@@ -11,7 +11,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'self'; worker-src blob:; base-uri 'none'; form-action 'none'"
     />
-    <title>Mermaid Studio — diagrams, from a few lines</title>
+    <title>Mermaid Code2Graph</title>
   </head>
   <body>
     <svg
@@ -70,20 +70,9 @@
       </defs>
     </svg>
     <header class="app-header">
-      <a class="brand" href="#" aria-label="Mermaid Studio home">
-        <span class="brand-mark"
-          ><svg viewBox="0 0 28 28" fill="none">
-            <path
-              d="M6 21V7l8 8 8-8v14M6 7l8 8 8-8"
-              stroke="currentColor"
-              stroke-width="2.8"
-              stroke-linejoin="round"
-            /></svg
-        ></span>
-        <span
-          >mermaid<span class="brand-light">studio</span
-          ><span class="offline-label">OFFLINE</span></span
-        >
+      <a class="brand" href="#" aria-label="Mermaid Code2Graph home">
+        <img id="brand-mark" class="brand-mark" alt="" width="48" height="48" />
+        <span>Mermaid <span class="brand-light"><strong>C</strong>ode<strong class="brand-digit">2</strong><strong>G</strong>raph</span><span class="offline-label">OFFLINE</span></span>
       </a>
       <div class="header-actions">
         <button
@@ -98,11 +87,14 @@
         <button class="button quiet" id="help-button">
           <svg class="icon"><use href="#i-book" /></svg><span>Quick guide</span>
         </button>
-        <span class="header-divider"></span>
-        <span class="private-note"
-          ><svg class="icon"><use href="#i-shield" /></svg> Yours, on your
-          device</span
-        >
+        <a id="admin-panel-link" class="button quiet" href="/admin" aria-label="Admin panel" hidden>Admin</a>
+        <span id="workspace-username" class="workspace-username" hidden></span>
+        <button id="workspace-sign-out" class="button quiet" type="button"
+          aria-label="Sign out" title="Sign out" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M10 17l5-5-5-5m5 5H3m11-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5" />
+          </svg><span>Sign out</span>
+        </button>
       </div>
     </header>
 

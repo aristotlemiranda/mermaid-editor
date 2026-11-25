@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { TOTP } from "otpauth";
+import { createServer as createViteServer } from "vite";
 import { createWorkspaceServer } from "../server/app.js";
 
-async function fixture(t) {
+async function fixture(t, { now, authenticate = true, initialUsers, sessionHours } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mermaid-server-"));
   const distDir = join(root, "dist");
   mkdirSync(distDir);
@@ -15,18 +18,46 @@ async function fixture(t) {
     join(distDir, "index.html"),
     "<!doctype html><title>Local workspace</title>",
   );
-  const server = createWorkspaceServer({
-    dataDir: join(root, "data"),
-    distDir,
-  });
+  const dataDir = join(root, "data");
+  if (initialUsers) {
+    mkdirSync(dataDir);
+    writeFileSync(join(dataDir, "users.json"), initialUsers, { mode: 0o600 });
+  }
+  if (sessionHours !== undefined) {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, "session-config.json"), JSON.stringify({
+      sessionHours, graceMinutes: 30,
+    }));
+  }
+  const server = createWorkspaceServer({ dataDir, distDir, now });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
-    await new Promise((resolve) => server.close(resolve));
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
     rmSync(root, { recursive: true, force: true });
   });
   const port = server.address().port;
-  return { root, server, port, url: `http://127.0.0.1:${port}` };
+  const url = `http://127.0.0.1:${port}`;
+  const cookie = authenticate ? await bootstrapAdmin(url) : undefined;
+  return { root, server, port, url, cookie, distDir,
+    json: (url, options = {}) => json(url, {
+      ...options, headers: { Cookie: cookie, ...options.headers },
+    }),
+  };
+}
+
+async function bootstrapAdmin(url) {
+  const login = await json(`${url}/api/auth/admin-login`, {
+    method: "POST", body: { username: "admin", password: "admin" },
+  });
+  assert.equal(login.response.status, 200);
+  return sessionCookie(login);
+}
+
+function sessionCookie({ response }) {
+  const cookie = response.headers.get("set-cookie");
+  assert.match(cookie, /HttpOnly; SameSite=Strict/);
+  return cookie.split(";")[0];
 }
 
 async function json(url, { method = "GET", body, headers = {} } = {}) {
@@ -41,8 +72,54 @@ async function json(url, { method = "GET", body, headers = {} } = {}) {
   return { response, body: await response.json() };
 }
 
+test("startup creates each missing setup file and preserves the others", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "mermaid-bootstrap-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dataDir = join(root, "new", "data");
+  const setupFiles = ["admin.json", "users.json", "session-config.json"];
+  const read = (name) => readFileSync(join(dataDir, name), "utf8");
+  const verifyDefault = {
+    "admin.json": (admin) => {
+      assert.equal(admin.username, "admin");
+      assert.match(admin.passwordHash, /^scrypt:[0-9a-f]{32}:[0-9a-f]{128}$/);
+      assert.equal(admin.totpSecret, null);
+      assert.equal(admin.lastUsedTimeStep, null);
+    },
+    "users.json": (users) => assert.deepEqual(users, { users: [] }),
+    "session-config.json": (config) =>
+      assert.deepEqual(config, { sessionHours: 12, graceMinutes: 30 }),
+  };
+  const assertInitialized = (name) => {
+    verifyDefault[name](JSON.parse(read(name)));
+    assert.equal(statSync(join(dataDir, name)).mode & 0o777, 0o600);
+  };
+
+  createWorkspaceServer({ dataDir });
+  for (const name of setupFiles) assertInitialized(name);
+  for (const folder of ["drafts", "saved"])
+    assert.equal(statSync(join(dataDir, folder)).isDirectory(), true);
+
+  writeFileSync(join(dataDir, "session-config.json"), '{"sessionHours":4,"graceMinutes":15}');
+  writeFileSync(join(dataDir, "users.json"), JSON.stringify({
+    users: [{
+      username: "existing-user",
+      totpSecret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+      lastUsedTimeStep: null,
+    }],
+  }));
+
+  for (const missing of setupFiles) {
+    const existing = setupFiles.filter((name) => name !== missing);
+    const before = existing.map(read);
+    rmSync(join(dataDir, missing));
+    createWorkspaceServer({ dataDir });
+    assertInitialized(missing);
+    assert.deepEqual(existing.map(read), before);
+  }
+});
+
 test("workspace API returns bounded filtered pages and rejects invalid page values", async (t) => {
-  const { root, url } = await fixture(t);
+  const { root, url, json } = await fixture(t);
   for (let index = 0; index < 45; index++)
     writeFileSync(
       join(root, "data", "saved", `Item-${String(index).padStart(3, "0")}.mmd`),
@@ -84,7 +161,7 @@ function rawRequest(port, path, headers = {}) {
 }
 
 test("HTTP API creates, edits, saves, and opens actual files", async (t) => {
-  const { url } = await fixture(t);
+  const { url, json } = await fixture(t);
   const created = await json(`${url}/api/drafts`, {
     method: "POST",
     body: { code: "original", title: "First draft" },
@@ -123,18 +200,21 @@ test("HTTP API creates, edits, saves, and opens actual files", async (t) => {
 });
 
 test("server serves only the app and never exposes data or source files", async (t) => {
-  const { url } = await fixture(t);
+  const { url, json, cookie } = await fixture(t);
   await json(`${url}/api/drafts`, {
     method: "POST",
     body: { code: "private diagram" },
   });
-  const response = await fetch(url);
+  const response = await fetch(url, { headers: { Cookie: cookie } });
   assert.equal(response.status, 200);
   assert.match(await response.text(), /Local workspace/);
   assert.match(response.headers.get("content-type"), /text\/html/);
   for (const path of [
     "/data/saved/private.mmd",
     "/data/drafts",
+    "/data/admin.json",
+    "/data/users.json",
+    "/data/session-config.json",
     "/server.mjs",
     "/src/main.js",
     "/api/unknown",
@@ -146,7 +226,7 @@ test("server serves only the app and never exposes data or source files", async 
 });
 
 test("Host and Origin validation reject untrusted sites before any mutations", async (t) => {
-  const { url, port } = await fixture(t);
+  const { url, port, json } = await fixture(t);
   const invalidHost = await rawRequest(port, "/api/workspace", {
     Host: `attacker.example:${port}`,
   });
@@ -185,7 +265,7 @@ test("Host and Origin validation reject untrusted sites before any mutations", a
 });
 
 test("JSON body boundaries return safe validation errors", async (t) => {
-  const { url } = await fixture(t);
+  const { url, json, cookie } = await fixture(t);
   for (const [body, contentType] of [
     ["{broken", "application/json"],
     ["null", "application/json"],
@@ -195,7 +275,7 @@ test("JSON body boundaries return safe validation errors", async (t) => {
     const response = await fetch(`${url}/api/drafts`, {
       method: "POST",
       body,
-      headers: { "Content-Type": contentType },
+      headers: { "Content-Type": contentType, Cookie: cookie },
     });
     assert.equal(response.status, 400);
     assert.equal(typeof (await response.json()).error, "string");
@@ -216,7 +296,7 @@ test("JSON body boundaries return safe validation errors", async (t) => {
 });
 
 test("API validation and missing files use the specified JSON error shape", async (t) => {
-  const { url } = await fixture(t);
+  const { url, json } = await fixture(t);
   for (const [path, status, code] of [
     ["/api/drafts/not-a-uuid", 400, "INVALID_ID"],
     ["/api/drafts/00000000-0000-4000-8000-000000000000", 404, "NOT_FOUND"],
@@ -231,7 +311,7 @@ test("API validation and missing files use the specified JSON error shape", asyn
 });
 
 test("I/O errors do not reveal paths or diagram contents", async (t) => {
-  const { url, root } = await fixture(t);
+  const { url, root, json } = await fixture(t);
   const created = await json(`${url}/api/drafts`, {
     method: "POST",
     body: { code: "secret diagram" },
@@ -250,4 +330,358 @@ test("I/O errors do not reveal paths or diagram contents", async (t) => {
     (await json(`${url}/api/drafts/${created.body.id}`)).body.code,
     "secret diagram",
   );
+});
+
+test("a created user can sign in once per code and cannot access admin routes", async (t) => {
+  const timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const unauthenticated = await fetch(url, { redirect: "manual" });
+  assert.equal(unauthenticated.headers.get("location"), "/login");
+  assert.equal((await json(`${url}/api/workspace`)).response.status, 401);
+  const create = (username) => adminJson(`${url}/api/admin/users`, {
+    method: "POST", body: { username },
+  });
+  const alice = await create("Alice");
+  assert.equal(alice.response.status, 201);
+  assert.match(alice.body.qr, /^data:image\/png;base64,/);
+  assert.match(alice.body.secret, /^[A-Z2-7]{32}$/);
+  assert.notEqual((await create("Bob")).body.secret, alice.body.secret);
+  assert.equal((await create("alice")).response.status, 409);
+  assert.equal((await create("ADMIN")).response.status, 409);
+  const list = await adminJson(`${url}/api/admin/users`);
+  assert.deepEqual(list.body, { users: ["alice", "bob"] });
+  const otp = new TOTP({ secret: alice.body.secret }).generate({ timestamp });
+  const login = () => json(`${url}/api/auth/login`, {
+    method: "POST", body: { username: "ALICE", otp },
+  });
+  const user = await login();
+  assert.deepEqual(user.body, { username: "alice", role: "user" });
+  const headers = { Cookie: sessionCookie(user) };
+  assert.equal((await json(`${url}/api/workspace`, { headers })).response.status, 200);
+  assert.equal((await json(`${url}/api/admin/users`, { headers })).response.status, 403);
+  const setupUrl = `${url}/api/admin/users/alice/enrollment`;
+  assert.equal((await json(setupUrl, { headers })).response.status, 403);
+  assert.equal((await json(setupUrl)).response.status, 401);
+  assert.equal((await fetch(`${url}/admin`, { headers })).status, 403);
+  assert.equal((await login()).response.status, 401);
+  const persisted = JSON.parse(readFileSync(join(root, "data", "users.json")));
+  assert.equal(persisted.users[0].lastUsedTimeStep, Math.floor(timestamp / 30000));
+  assert.equal((await json(`${url}/api/auth/logout`, {
+    method: "POST", headers, body: {},
+  })).response.status, 200);
+  assert.equal((await json(`${url}/api/workspace`, { headers })).response.status, 401);
+});
+
+test("a successful login replaces the old session for the same account", async (t) => {
+  let timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const usersPath = join(root, "data", "users.json");
+  const savedSession = () => JSON.parse(readFileSync(usersPath, "utf8")).users[0].session;
+  const created = await adminJson(`${url}/api/admin/users`, {
+    method: "POST", body: { username: "alice" },
+  });
+  assert.equal(created.response.status, 201);
+  const totp = new TOTP({ secret: created.body.secret });
+  const login = (username) => json(`${url}/api/auth/login`, {
+    method: "POST", body: { username, otp: totp.generate({ timestamp }) },
+  });
+  const first = { Cookie: sessionCookie(await login("alice")) };
+  assert.deepEqual(savedSession(), {
+    tokenHash: createHash("sha256").update(first.Cookie.split("=")[1]).digest("hex"),
+    expiresAt: timestamp + 12 * 60 * 60 * 1000,
+    renewUntil: timestamp + (12 * 60 + 30) * 60 * 1000,
+  });
+  const session = (headers) => json(`${url}/api/auth/session`, { headers });
+  assert.equal((await login("alice")).response.status, 401);
+  assert.equal((await session(first)).response.status, 200);
+
+  timestamp += 30000;
+  const second = { Cookie: sessionCookie(await login("ALICE")) };
+  assert.deepEqual(savedSession(), {
+    tokenHash: createHash("sha256").update(second.Cookie.split("=")[1]).digest("hex"),
+    expiresAt: timestamp + 12 * 60 * 60 * 1000,
+    renewUntil: timestamp + (12 * 60 + 30) * 60 * 1000,
+  });
+  assert.equal((await session(first)).response.status, 401);
+  assert.equal((await json(`${url}/api/auth/session/renew`, {
+    method: "POST", body: {}, headers: first,
+  })).response.status, 401);
+  assert.equal((await json(`${url}/api/workspace`, { headers: first })).response.status, 401);
+  assert.equal((await fetch(url, { headers: first, redirect: "manual" })).headers.get("location"), "/login");
+  assert.equal((await session(second)).response.status, 200);
+  assert.equal((await adminJson(`${url}/api/auth/session`)).body.role, "admin");
+
+  await json(`${url}/api/auth/logout`, { method: "POST", body: {}, headers: first });
+  assert.equal((await session(second)).response.status, 200);
+  await json(`${url}/api/auth/logout`, { method: "POST", body: {}, headers: second });
+  assert.equal(savedSession(), null);
+});
+
+test("only admin can remove a user and revoke their account and session", async (t) => {
+  let timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const users = `${url}/api/admin/users`;
+  const add = (username) => adminJson(users, { method: "POST", body: { username } });
+  const alice = await add("alice");
+  assert.equal(alice.response.status, 201);
+  assert.equal((await add("bob")).response.status, 201);
+  const totp = new TOTP({ secret: alice.body.secret });
+  const login = () => json(`${url}/api/auth/login`, {
+    method: "POST", body: { username: "alice", otp: totp.generate({ timestamp }) },
+  });
+  const headers = { Cookie: sessionCookie(await login()) };
+  const removal = { method: "DELETE" };
+  assert.equal((await json(`${users}/alice`, removal)).response.status, 401);
+  assert.equal((await json(`${users}/alice`, { ...removal, headers })).response.status, 403);
+  assert.equal((await adminJson(`${users}/admin`, removal)).response.status, 404);
+  const removed = await adminJson(`${users}/ALICE`, removal);
+  assert.equal(removed.response.status, 200);
+  assert.deepEqual(removed.body, { users: ["bob"] });
+  assert.equal((await json(`${url}/api/workspace`, { headers })).response.status, 401);
+  assert.equal((await json(`${url}/api/auth/session/renew`, {
+    method: "POST", body: {}, headers,
+  })).response.status, 401);
+  assert.equal((await adminJson(`${users}/alice/enrollment`)).response.status, 404);
+  timestamp += 30000;
+  assert.equal((await login()).response.status, 401);
+  const stored = JSON.parse(readFileSync(join(root, "data", "users.json"), "utf8"));
+  assert.deepEqual(stored.users.map(({ username }) => username), ["bob"]);
+  assert.equal((await add("alice")).response.status, 201);
+});
+
+test("the admin cookie must match the session in admin.json", async (t) => {
+  const { root, url, cookie, json: adminJson } = await fixture(t);
+  const path = join(root, "data", "admin.json");
+  const config = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(config.session?.tokenHash,
+    createHash("sha256").update(cookie.split("=")[1]).digest("hex"));
+  assert.equal((await adminJson(`${url}/api/auth/session`)).response.status, 200);
+
+  config.session.tokenHash = "0".repeat(64);
+  writeFileSync(path, JSON.stringify(config));
+  assert.equal((await adminJson(`${url}/api/auth/session`)).response.status, 401);
+});
+
+test("configured expiry pauses access and allows explicit renewal only during the 30-minute grace period", async (t) => {
+  const start = 1700000000000;
+  let timestamp = start;
+  const { root, url, json: adminJson } = await fixture(t, {
+    now: () => timestamp, sessionHours: 1,
+  });
+  const hour = 60 * 60 * 1000;
+  const grace = 30 * 60 * 1000;
+  const savedExpiry = () =>
+    JSON.parse(readFileSync(join(root, "data", "admin.json"), "utf8")).session.expiresAt;
+  const renew = () => adminJson(`${url}/api/auth/session/renew`, { method: "POST", body: {} });
+  const session = () => adminJson(`${url}/api/auth/session`);
+  const configPath = `${url}/api/admin/session-config`;
+  assert.deepEqual((await adminJson(configPath)).body, { sessionHours: 1, graceMinutes: 30 });
+  assert.equal((await json(configPath)).response.status, 401);
+  assert.equal((await adminJson(configPath, {
+    method: "PUT", body: { sessionHours: 1, graceMinutes: -1 },
+  })).response.status, 400);
+  assert.deepEqual((await adminJson(configPath, {
+    method: "PUT", body: { sessionHours: 2, graceMinutes: 10 },
+  })).body, { sessionHours: 2, graceMinutes: 10 });
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "data", "session-config.json"), "utf8")),
+    { sessionHours: 2, graceMinutes: 10 });
+  assert.equal(savedExpiry(), start + hour);
+  timestamp += hour - 1;
+  assert.equal((await session()).response.status, 200);
+  assert.equal((await renew()).response.status, 409);
+  timestamp++;
+  assert.equal((await session()).response.status, 401);
+  timestamp += grace - 1;
+  assert.equal((await renew()).response.status, 200);
+  assert.equal(savedExpiry(), timestamp + 2 * hour);
+  assert.equal((await session()).response.status, 200);
+  timestamp += 2 * hour + 10 * 60 * 1000;
+  assert.equal((await renew()).response.status, 401);
+  assert.equal((await session()).response.status, 401);
+});
+
+test("admin OTP activation persists across restart and disables password-only sign-in", async (t) => {
+  let timestamp = 1700000000000;
+  const now = () => timestamp;
+  const { root, url, server, distDir, json: adminJson } = await fixture(t, { now });
+  const dataDir = join(root, "data");
+  const path = join(dataDir, "admin.json");
+  const readAdmin = () => JSON.parse(readFileSync(path));
+  assert.equal(readAdmin().totpSecret, null);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(statSync(join(dataDir, "users.json")).mode & 0o777, 0o600);
+  const setupUrl = `${url}/api/admin/totp`;
+  const setup = await adminJson(setupUrl, { method: "POST", body: {} });
+  assert.equal(setup.response.status, 201);
+  assert.equal(readAdmin().totpSecret, null);
+  const oldCode = new TOTP({ secret: setup.body.secret }).generate({ timestamp });
+  const headers = { Cookie: await bootstrapAdmin(url) };
+  const superseded = await adminJson(`${setupUrl}/confirm`, {
+    method: "POST", body: { otp: oldCode },
+  });
+  assert.equal(superseded.body.code, "SIGN_IN_REQUIRED");
+  const otherConfirm = await json(`${setupUrl}/confirm`, {
+    method: "POST",
+    headers,
+    body: { otp: oldCode },
+  });
+  assert.equal(otherConfirm.body.code, "SETUP_EXPIRED");
+  const replacement = await json(setupUrl, { method: "POST", body: {}, headers });
+  assert.equal(replacement.response.status, 201);
+  const totp = new TOTP({ secret: replacement.body.secret });
+  const confirm = (otp) => json(`${setupUrl}/confirm`, {
+    method: "POST", headers, body: { otp },
+  });
+  assert.equal((await confirm("wrong")).response.status, 401);
+  assert.equal((await confirm(totp.generate({ timestamp }))).response.status, 200);
+  assert.equal(readAdmin().totpSecret, replacement.body.secret);
+
+  await new Promise((resolve, reject) =>
+    server.close((error) => error ? reject(error) : resolve()));
+  const restarted = createWorkspaceServer({ dataDir, distDir, now });
+  restarted.listen(0, "127.0.0.1");
+  await once(restarted, "listening");
+  t.after(() => new Promise((resolve) => restarted.close(resolve)));
+  const loginUrl = `http://127.0.0.1:${restarted.address().port}/api/auth/admin-login`;
+  const login = (credential) => json(loginUrl, {
+    method: "POST", body: { username: "admin", ...credential },
+  });
+  assert.equal((await login({ password: "admin" })).response.status, 401);
+  assert.equal((await login({ otp: totp.generate({ timestamp }) })).response.status, 401);
+  timestamp += 30000;
+  const admin = await login({ otp: totp.generate({ timestamp }) });
+  assert.deepEqual(admin.body, { username: "admin", role: "admin" });
+  assert.equal(readAdmin().totpSecret, replacement.body.secret);
+});
+
+test("repeated failed sign-ins are throttled", async (t) => {
+  const { url } = await fixture(t, { authenticate: false });
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const invalid = await json(`${url}/api/auth/login`, {
+      method: "POST", body: { username: "unknown", otp: "000000" },
+    });
+    assert.equal(invalid.response.status, 401);
+  }
+  const limited = await json(`${url}/api/auth/login`, {
+    method: "POST", body: { username: "unknown", otp: "000000" },
+  });
+  assert.equal(limited.response.status, 429);
+});
+
+test("service serves sign-in forms and redirects unsigned admin visits", async (t) => {
+  const { url } = await fixture(t, { authenticate: false });
+  const admin = await fetch(`${url}/admin`, { redirect: "manual" });
+  assert.equal(admin.headers.get("location"), "/admin/login");
+  for (const [route, field] of [["/login", "otp"], ["/admin/login", "password"]]) {
+    const response = await fetch(url + route);
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), new RegExp(`name="${field}"`));
+  }
+});
+
+test("a six-digit code with a leading zero works within one step of clock skew", async (t) => {
+  const vectorTime = 1111111109000;
+  let timestamp = vectorTime + 60000;
+  const initialUsers = JSON.stringify({ users: [{
+    username: "vector",
+    totpSecret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+    lastUsedTimeStep: null,
+  }] });
+  const { root, url } = await fixture(t, { now: () => timestamp, initialUsers });
+  assert.equal(readFileSync(join(root, "data", "users.json"), "utf8"), initialUsers);
+  const attempt = (otp) => json(`${url}/api/auth/login`, {
+    method: "POST",
+    body: { username: "vector", otp },
+  });
+  // RFC 6238's SHA-1 vector is 07081804. Its six-digit form is 081804.
+  assert.equal((await attempt("081804")).response.status, 401);
+  timestamp = vectorTime + 30000;
+  assert.equal((await attempt(81804)).response.status, 401);
+  assert.equal((await attempt("081804")).response.status, 200);
+});
+
+test("admin enrollment attempts and signed-in sessions expire", async (t) => {
+  let timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const setup = await adminJson(`${url}/api/admin/totp`, { method: "POST", body: {} });
+  assert.equal(setup.response.status, 201);
+  timestamp += 10 * 60 * 1000;
+  const expired = await adminJson(`${url}/api/admin/totp/confirm`, {
+    method: "POST", body: { otp: new TOTP({ secret: setup.body.secret }).generate({ timestamp }) },
+  });
+  assert.equal(expired.body.code, "SETUP_EXPIRED");
+  assert.equal(JSON.parse(readFileSync(join(root, "data", "admin.json"))).totpSecret, null);
+  timestamp += (12 * 60 - 10) * 60 * 1000 - 1;
+  assert.equal((await adminJson(`${url}/api/auth/session`)).response.status, 200);
+  timestamp++;
+  assert.equal((await adminJson(`${url}/api/auth/session`)).response.status, 401);
+});
+
+test("theme updates persist only for the signed-in account and preserve its credentials", async (t) => {
+  const timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const create = (username) => adminJson(`${url}/api/admin/users`, {
+    method: "POST", body: { username },
+  });
+  const alice = (await create("alice")).body;
+  await create("bob");
+  const login = await json(`${url}/api/auth/login`, {
+    method: "POST",
+    body: { username: "alice", otp: new TOTP({ secret: alice.secret }).generate({ timestamp }) },
+  });
+  const headers = { Cookie: sessionCookie(login) };
+  const path = `${url}/api/auth/preferences`;
+  const update = (body) => json(path, { method: "PATCH", body, headers });
+  assert.equal((await json(path, {
+    method: "PATCH", body: { pageTheme: "ocean" },
+  })).response.status, 401);
+  assert.equal((await update({ username: "bob", pageTheme: "ocean" })).response.status, 400);
+  assert.equal((await update({ pageTheme: "dark" })).response.status, 400);
+  assert.deepEqual((await update({ pageTheme: "ocean" })).body, {
+    pageTheme: "ocean", previewTheme: "studio",
+  });
+  assert.deepEqual((await update({ previewTheme: "dark" })).body, {
+    pageTheme: "ocean", previewTheme: "dark",
+  });
+  const { users } = JSON.parse(readFileSync(join(root, "data", "users.json")));
+  assert.deepEqual(users[0], {
+    username: "alice", totpSecret: alice.secret,
+    lastUsedTimeStep: Math.floor(timestamp / 30000),
+    session: {
+      tokenHash: createHash("sha256").update(headers.Cookie.split("=")[1]).digest("hex"),
+      expiresAt: timestamp + 12 * 60 * 60 * 1000,
+      renewUntil: timestamp + (12 * 60 + 30) * 60 * 1000,
+    },
+    preferences: { pageTheme: "ocean", previewTheme: "dark" },
+  });
+  assert.equal(users[1].preferences, undefined);
+  const admin = await adminJson(path, { method: "PATCH", body: { pageTheme: "sand" } });
+  assert.deepEqual(admin.body, { pageTheme: "sand", previewTheme: "studio" });
+  const settings = JSON.parse(readFileSync(join(root, "data", "admin.json")));
+  assert.deepEqual(settings.preferences, admin.body);
+});
+
+test("the development server keeps account and workspace files private", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "mermaid-vite-"));
+  const vite = await createViteServer({
+    root,
+    configFile: new URL("../vite.config.js", import.meta.url).pathname,
+    logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0, watch: null, ws: false },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  t.after(async () => {
+    await vite.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(join(root, "data", "saved"), { recursive: true });
+  mkdirSync(join(root, "custom-data"));
+  for (const file of ["data/admin.json", "custom-data/users.json", "data/saved/demo.mmd"]) {
+    writeFileSync(join(root, file), "{}");
+  }
+  await vite.listen();
+  const url = `http://127.0.0.1:${vite.httpServer.address().port}`;
+  for (const path of ["/data/admin.json", "/custom-data/users.json", "/data/saved/demo.mmd"]) {
+    assert.equal((await fetch(url + path)).status, 403, path);
+  }
 });

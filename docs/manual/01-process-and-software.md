@@ -1,6 +1,6 @@
 # Process and software diagrams
 
-This is a local syntax reference: no website, account, server, or plugin is needed to follow it. Copy one complete example into Mermaid Studio's editor, replacing the previous diagram. The opening keyword selects a language; syntax from another diagram family is not automatically interchangeable. Fences marked `mermaid` are complete diagrams. Fences marked `text` are syntax fragments to insert below the appropriate header, not additional complete examples.
+This is a local syntax reference: no website, account, server, or plugin is needed to follow it. Copy one complete example into Mermaid Code2Graph's editor, replacing the previous diagram. The opening keyword selects a language; syntax from another diagram family is not automatically interchangeable. Fences marked `mermaid` are complete diagrams. Fences marked `text` are syntax fragments to insert below the appropriate header, not additional complete examples.
 
 This manual targets the Mermaid **12.3.0 installed in this application**. The app keeps strict security and SVG text labels enabled. Source links at section ends are optional author references, not instructions or resources required to render a diagram.
 
@@ -356,7 +356,7 @@ Use a stable class identifier and an optional display label, rather than putting
 
 ### Limitations in this offline app
 
-The model is documentation: Mermaid Studio does not inspect code, validate types, enforce visibility, or generate source. Relationship meanings and multiplicities remain the author's responsibility. Strict security prevents class callbacks from becoming application controls, and no external stylesheet is required by these examples.
+The model is documentation: Mermaid Code2Graph does not inspect code, validate types, enforce visibility, or generate source. Relationship meanings and multiplicities remain the author's responsibility. Strict security prevents class callbacks from becoming application controls, and no external stylesheet is required by these examples.
 
 Optional author reference: [Mermaid class diagram syntax](https://mermaid.js.org/syntax/classDiagram.html). Compatibility wording follows the installed `classDiagram-v2` grammar and core detector.
 
@@ -457,7 +457,7 @@ Close a composite state with `}`, not `end`. Use the state identifier in arrows,
 
 ### Limitations in this offline app
 
-This is a rendered model, not an executable state machine. Mermaid Studio does not check guard expressions, unreachable states, conflicting transitions, or transaction rules. Composite and concurrent diagrams become dense quickly; separate an overview from a detailed subsystem lifecycle. The app's SVG text setting favours plain labels over HTML formatting.
+This is a rendered model, not an executable state machine. Mermaid Code2Graph does not check guard expressions, unreachable states, conflicting transitions, or transaction rules. Composite and concurrent diagrams become dense quickly; separate an overview from a detailed subsystem lifecycle. The app's SVG text setting favours plain labels over HTML formatting.
 
 Optional author reference: [Mermaid state diagram syntax](https://mermaid.js.org/syntax/stateDiagram.html). Header compatibility was checked in the installed state detector and grammar.
 
@@ -536,7 +536,7 @@ Check minimum and maximum counts independently at both ends. A crow's foot alone
 
 ### Limitations in this offline app
 
-No schema is connected or imported automatically. Mermaid Studio does not verify key targets, normalize data, create indexes, or generate migration SQL. This diagram also cannot enforce a uniqueness rule filtered by status or date. Explain those rules alongside the image, and keep large schemas in separate subject-area diagrams so exported attribute names remain readable.
+No schema is connected or imported automatically. Mermaid Code2Graph does not verify key targets, normalize data, create indexes, or generate migration SQL. This diagram also cannot enforce a uniqueness rule filtered by status or date. Explain those rules alongside the image, and keep large schemas in separate subject-area diagrams so exported attribute names remain readable.
 
 Optional author reference: [Mermaid ER diagram syntax](https://mermaid.js.org/syntax/entityRelationshipDiagram.html). Cardinality, key, and styling tokens were checked against the bundled ER grammar.
 
@@ -590,7 +590,7 @@ Quote prose to stop words from being mistaken for syntax. Use the declared node 
 
 ### Limitations in this offline app
 
-`docref` is visible descriptive information; Mermaid Studio does not open a requirements system, resolve files, or run checks. Maintain evidence separately.
+`docref` is visible descriptive information; Mermaid Code2Graph does not open a requirements system, resolve files, or run checks. Maintain evidence separately.
 
 Optional author reference: [Mermaid requirement diagram syntax](https://mermaid.js.org/syntax/requirementDiagram.html).
 

@@ -21,11 +21,37 @@ import { setupManual } from "./manual.js";
 import { setupDocuments } from "./documents.js";
 import { setupLayout } from "./layout.js";
 import { setupAppearance } from "./appearance.js";
+import { themeOptions } from "../shared/theme-options.js";
+import brandIcon from "../shared/mermaid-code2graph.png?inline";
 import "./style.css";
 import "./appearance.css";
 
 const $ = (id) => document.getElementById(id);
-setupAppearance();
+$("brand-mark").src = brandIcon;
+const favicon = document.createElement("link");
+favicon.rel = "icon";
+favicon.href = brandIcon;
+document.head.append(favicon);
+const accountThemes = document.querySelector('meta[name="mermaid-account-themes"]')
+  ?.content.split(" ");
+let themeWrites = Promise.resolve();
+
+function saveThemePreference(key, value) {
+  themeWrites = themeWrites.then(async () => {
+    const response = await fetch("/api/auth/preferences", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ [key]: value }),
+      keepalive: true,
+    });
+    if (!response.ok) throw new Error();
+  }).catch(() => notify("Could not save the theme preference."));
+}
+
+setupAppearance(accountThemes ? {
+  initialTheme: accountThemes[0],
+  onChange: (value) => saveThemePreference("pageTheme", value),
+} : undefined);
 const storageKey = "mermaid-studio-offline-v1";
 let draft;
 try {
@@ -35,10 +61,11 @@ try {
 }
 const initialCode =
   typeof draft?.code === "string" ? draft.code : examples.flowchart;
-const allowedThemes = ["studio", "default", "forest", "dark"];
+const initialPreviewTheme = accountThemes ? accountThemes[1] : draft?.theme;
 if (typeof draft?.title === "string")
   $("diagram-title").value = draft.title.slice(0, 80);
-if (allowedThemes.includes(draft?.theme)) $("theme-select").value = draft.theme;
+if (themeOptions.previewTheme.includes(initialPreviewTheme))
+  $("theme-select").value = initialPreviewTheme;
 let revision = 0;
 let renderedRevision = -1;
 let renderTimer;
@@ -80,7 +107,7 @@ const editorTheme = EditorView.theme(
       color: "var(--page-editor-text, #c9c4d7)",
     },
     ".cm-content": {
-      caretColor: "var(--page-accent, #c6a9ff)",
+      caretColor: "var(--page-editor-text, #c6a9ff)",
       padding: "3px 0 25px",
     },
     ".cm-gutters": {
@@ -94,11 +121,11 @@ const editorTheme = EditorView.theme(
     },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection":
       { backgroundColor: "var(--page-selection, #4d3e6a) !important" },
-    ".cm-cursor": { borderLeftColor: "var(--page-accent, #c6a9ff)" },
+    ".cm-cursor": { borderLeftColor: "var(--page-editor-text, #c6a9ff)" },
     ".cm-foldPlaceholder": {
       backgroundColor: "var(--page-editor-raised, #373149)",
       borderColor: "var(--page-editor-border, #514362)",
-      color: "var(--page-accent, #c6a9ff)",
+      color: "var(--page-editor-text, #c6a9ff)",
     },
     ".cm-panels": {
       backgroundColor: "var(--page-editor-raised, #302c3e)",
@@ -175,23 +202,27 @@ function updateDownload() {
   $("svg-source-button").disabled = $("download-button").disabled;
 }
 
+function saveBrowserBackup() {
+  try {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        code: editor.state.doc.toString(),
+        title: $("diagram-title").value,
+        ...(!accountThemes && { theme: $("theme-select").value }),
+      }),
+    );
+    $("save-status").textContent = "Browser backup";
+    return true;
+  } catch {
+    $("save-status").textContent = "Backup unavailable";
+    return false;
+  }
+}
+
 function saveDraft() {
   clearTimeout(savingTimer);
-  savingTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({
-          code: editor.state.doc.toString(),
-          title: $("diagram-title").value,
-          theme: $("theme-select").value,
-        }),
-      );
-      $("save-status").textContent = "Browser backup";
-    } catch {
-      $("save-status").textContent = "Backup unavailable";
-    }
-  }, 400);
+  savingTimer = setTimeout(saveBrowserBackup, 400);
 }
 
 function updateStats() {
@@ -431,6 +462,7 @@ $("diagram-title").addEventListener("input", () => {
   documents?.changed();
 });
 $("theme-select").addEventListener("change", () => {
+  if (accountThemes) saveThemePreference("previewTheme", $("theme-select").value);
   revision++;
   updateDownload();
   saveDraft();
@@ -681,3 +713,48 @@ documents = setupDocuments({
   notify,
 });
 requestRender();
+
+if (location.protocol !== "file:") {
+  window.addEventListener("workspace-session-ending", () => {
+    if (saveBrowserBackup()) documents.allowUnload();
+  });
+  const signOut = $("workspace-sign-out");
+  fetch("/api/auth/session", { cache: "no-store" })
+    .then((response) => response.ok ? response.json() : null)
+    .then((session) => {
+      if (!session?.username) return;
+      const username = $("workspace-username");
+      username.textContent = session.username;
+      username.title = `Signed in as ${session.username}`;
+      username.hidden = false;
+      username.closest(".app-header").classList.add("signed-in");
+      signOut.hidden = false;
+      $("admin-panel-link").hidden = session.role !== "admin";
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) location.reload();
+      });
+    })
+    .catch(() => {
+      // The Vite preview can run without the local service.
+    });
+  signOut.addEventListener("click", async () => {
+    signOut.disabled = true;
+    try {
+      const flushed = await documents.flush();
+      const backedUp = saveBrowserBackup();
+      await themeWrites;
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      if (!response.ok) throw new Error();
+      if (flushed || backedUp) documents.allowUnload();
+      location.replace("/login");
+    } catch {
+      notify("Could not sign out. Try again.");
+    } finally {
+      signOut.disabled = false;
+    }
+  });
+}

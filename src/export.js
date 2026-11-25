@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import { productName } from "../shared/product.js";
 
 export function safeFilename(value) {
   return (
@@ -131,7 +132,7 @@ export async function exportDiagram(
       const printHeight = height * ratio;
       pdf.setProperties({
         title: title || filename,
-        creator: "Mermaid Studio Offline",
+        creator: productName,
       });
       pdf.addImage(
         canvas,
