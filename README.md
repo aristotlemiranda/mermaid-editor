@@ -225,6 +225,14 @@ To use a different port, pass `--port` to the launcher in a terminal. For exampl
 
 Pass `--host auto` to the launcher to enable network access and print the current IPv4 URLs. Add `--https` to issue certificates with the local authority in the data directory. The system needs `openssl` on its `PATH` for HTTPS.
 
+On macOS, run the following from the folder containing `Start.command`.
+
+```sh
+./Start.command --host auto --https
+```
+
+From the extracted bundle root, run `./data/Start.command --host auto --https` or `./workspace/data/Start.command --host auto --https`, depending on the `--data-dir` used to build the bundle. Open the HTTPS URL printed in the terminal.
+
 Source files:
 
 - `src/main.js`: editor, rendering, local draft, preview, and controls.
