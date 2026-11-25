@@ -724,7 +724,7 @@ if (location.protocol !== "file:") {
     .then((session) => {
       if (!session?.username) return;
       const username = $("workspace-username");
-      username.textContent = session.username;
+      username.textContent = `Hello, ${session.username}!`;
       username.title = `Signed in as ${session.username}`;
       username.hidden = false;
       username.closest(".app-header").classList.add("signed-in");

@@ -323,7 +323,7 @@ export function createWorkspaceStore({
     }
   }
 
-  function saveDraft(id, options = {}) {
+  function saveDraft(id, options = {}, record) {
     validateObject(options);
     if (options.saveAs !== undefined && typeof options.saveAs !== "boolean")
       invalid("INVALID_SAVE_OPTIONS", "Save As must be a boolean.");
@@ -362,6 +362,8 @@ export function createWorkspaceStore({
     atomicWrite(join(savedPath, name), draft.code);
     const saved = getSaved(name);
     removeDraft(draft.id);
+    if (!overwrite || saved.hash !== draft.sourceHash)
+      record?.(overwrite ? "file_updated" : "file_created", { draftId: draft.id, fileName: saved.name });
     return saved;
   }
 
@@ -413,18 +415,21 @@ export function createWorkspaceStore({
     },
     createDraft,
     getDraft,
-    updateDraft(id, input) {
+    updateDraft(id, input, record) {
       validateObject(input);
       const draft = getDraft(id);
-      return writeDraft({
+      const updated = writeDraft({
         ...draft,
         code: validateCode(input.code),
         title: normalizeTitle(input.title),
         updatedAt: new Date().toISOString(),
       });
+      if (updated.code !== draft.code || updated.title !== draft.title)
+        record?.("draft_updated", { draftId: updated.id, fileName: updated.sourceName ?? undefined });
+      return updated;
     },
     getSaved,
-    openSaved(name) {
+    openSaved(name, record) {
       const saved = getSaved(name);
       const existing = allDrafts().find(
         (draft) =>
@@ -432,7 +437,7 @@ export function createWorkspaceStore({
           nameKey(draft.sourceName) === nameKey(saved.name),
       );
       if (existing) return getDraft(existing.id);
-      return writeDraft({
+      const draft = writeDraft({
         id: randomUUID(),
         title: saved.title.slice(0, 80),
         code: saved.code,
@@ -440,6 +445,8 @@ export function createWorkspaceStore({
         sourceHash: saved.hash,
         updatedAt: new Date().toISOString(),
       });
+      record?.("draft_created", { draftId: draft.id, fileName: saved.name });
+      return draft;
     },
     saveDraft,
   };

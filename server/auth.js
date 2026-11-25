@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import { authenticator, createAccounts, newSecret, normalizeUsername } from "./accounts.js";
+import { createAuditStore } from "./audit-store.js";
 import { WorkspaceError } from "./workspace-store.js";
 
 const minuteMs = 60 * 1000;
@@ -53,7 +54,7 @@ async function enrollment(username, secret) {
   return { username, secret, qr };
 }
 
-export function createAuth(dataDir, now = Date.now) {
+export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dataDir, now)) {
   const accounts = createAccounts(dataDir);
   const sessions = new Map();
   const loginAttempts = attemptLimit(now);
@@ -147,6 +148,7 @@ export function createAuth(dataDir, now = Date.now) {
       if (session) {
         accounts.saveSession(session.identity, null);
         sessions.delete(session.tokenHash);
+        audit.record(session.identity, "logout");
       }
       response.setHeader("Set-Cookie", `${sessionCookie(request)}=; ${cookieAttributes}; Max-Age=0`);
       return send(200, {});
@@ -161,6 +163,7 @@ export function createAuth(dataDir, now = Date.now) {
       }
       const identity = { username: normalizeUsername(body.username), role };
       issueSession(request, response, identity, randomBytes(32).toString("base64url"));
+      audit.record(identity, "login");
       return send(200, identity);
     }
     if (!path.startsWith("/api/admin/")) return false;
@@ -170,8 +173,12 @@ export function createAuth(dataDir, now = Date.now) {
       return send(200, accounts.sessionConfig());
     if (path === "/api/admin/session-config" && method === "PUT") {
       const changes = await readJson(request);
-      requireSession(request, true);
-      return send(200, accounts.saveSessionConfig(changes));
+      const { identity } = requireSession(request, true);
+      const previous = accounts.sessionConfig();
+      const config = accounts.saveSessionConfig(changes);
+      if (previous.sessionHours !== config.sessionHours || previous.graceMinutes !== config.graceMinutes)
+        audit.record(identity, "session_settings_updated", { previousSettings: previous, newSettings: config });
+      return send(200, config);
     }
     const body = method === "POST" ? await readJson(request) : null;
     const session = requireSession(request, true);
@@ -179,6 +186,7 @@ export function createAuth(dataDir, now = Date.now) {
       return send(200, { users: accounts.listUsers() });
     if (path === "/api/admin/users" && method === "POST") {
       const { username, totpSecret } = accounts.addUser(body.username);
+      audit.record(session.identity, "user_created", { targetUsername: username });
       return send(201, await enrollment(username, totpSecret));
     }
     const userPath = path.match(/^\/api\/admin\/users\/([a-z0-9._-]+)$/i);
@@ -187,6 +195,7 @@ export function createAuth(dataDir, now = Date.now) {
       for (const [hash, active] of sessions) {
         if (active.identity.username === username) sessions.delete(hash);
       }
+      audit.record(session.identity, "user_removed", { targetUsername: username });
       return send(200, { users: accounts.listUsers() });
     }
     const userEnrollment = path.match(/^\/api\/admin\/users\/([a-z0-9._-]+)\/enrollment$/);
@@ -216,6 +225,7 @@ export function createAuth(dataDir, now = Date.now) {
       for (const [token, other] of sessions) {
         if (other !== session && other.identity.role === "admin") sessions.delete(token);
       }
+      audit.record(session.identity, "admin_authenticator_enabled");
       return send(200, {});
     }
     return false;

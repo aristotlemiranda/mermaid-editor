@@ -21,6 +21,7 @@ data/
   admin.json administrator account and authenticator state
   users.json user accounts and authenticator secrets
   session-config.json session duration and grace period
+  audit-YYYY-MM-DD.json daily activity logs by Singapore date
   drafts/    working .mmd copies and their .json metadata
   saved/     saved, human-named .mmd files
 ```
@@ -44,7 +45,7 @@ The server defaults to port 5173; `npm run start -- --port 5175` selects another
 1. Open [Administrator sign-in](http://127.0.0.1:5173/admin/login) and use `admin` for both the username and password on a fresh setup.
 2. Enter a username and select **Create user**. The panel displays that person's setup QR and manual key. Scan it in an authenticator that supports TOTP, such as Google Authenticator, Microsoft Authenticator, or Authy. For manual entry, choose a time-based account with six digits and a 30-second period. Use **Show setup QR** to reopen enrollment details for an existing user.
 3. The user opens [Sign in](http://127.0.0.1:5173/login) and enters their username and the current six-digit code. Their account does not have a password. Usernames are case-insensitive and are stored in lowercase. Use 1 to 40 letters, digits, dots, underscores, or hyphens, starting with a letter or digit.
-4. To enroll the administrator, select **Enable authenticator** in the admin panel. Scan the administrator's own QR and confirm a current code within ten minutes. After confirmation the administrator uses username and OTP to sign in, and the bootstrap password stops working. If signing out immediately after confirmation, wait for a new code before signing in.
+4. To enroll the administrator, select **Enable authenticator** in the **Admin Console**. Scan the administrator's own QR and confirm a current code within ten minutes. After confirmation the administrator uses username and OTP to sign in, and the bootstrap password stops working. If signing out immediately after confirmation, wait for a new code before signing in.
 
 To remove a user, select **Remove** beside their name and confirm. This deletes their account from `users.json` and ends their session. The shared Drafts and Saved folders remain available to other users. If you create the same username again, the user must scan their new authenticator QR.
 
@@ -54,7 +55,7 @@ The QR code and manual key grant access to the account. Share them privately wit
 
 The defaults are 12 hours of access followed by a 30-minute grace period. The app asks **Are you still there?** when the access interval ends. During grace, workspace requests are paused. Select **Yes, keep me signed in** to renew using the same browser cookie. After grace, the app shows **Session expired** and asks you to sign in again. Signing out or stopping the service also ends the session.
 
-Change both intervals under **Session settings** in the admin panel. Changes apply to new sign-ins and renewals. The service creates the following file at `data/session-config.json`, or under `MERMAID_DATA_DIR` when set:
+Change both intervals under **Session settings** in the **Admin Console**. Changes apply to new sign-ins and renewals. The service creates the following file at `data/session-config.json`, or under `MERMAID_DATA_DIR` when set:
 
 ```json
 {
@@ -125,6 +126,12 @@ The service generates this key locally and updates `lastUsedTimeStep` after each
 
 `preferences` is optional. The administrator uses the same fields under `preferences` in `admin.json`. Each theme defaults to Studio until the signed-in account chooses a value.
 
+### Audit logs
+
+Open **Audit logs** in the **Admin Console** and choose a Singapore date. The screen loads that day's activity automatically, newest first. The log shows successful sign-ins and sign-outs, draft and file changes, and administrator changes to user accounts, authenticator setup, and session settings. Actions identify the actor and affected file, draft, or account. Session settings changes show both the previous and new duration and grace period.
+
+The first event of a Singapore day creates `audit-YYYY-MM-DD.json` in the active data directory. Dates and times on the audit screen use Singapore time (SGT). The JSON files keep ISO timestamps in UTC and store activity metadata without diagram contents or credentials. The screen also includes events from an existing `audit.json` on their Singapore dates. Keep all audit files when moving or backing up a workspace.
+
 ## Open without a service
 
 Double-click **`dist/index.html`** to open it in a modern browser. On macOS you can also run:
@@ -187,6 +194,31 @@ npm test
 
 After source changes, build again and refresh the browser. The service reads the built HTML on each request. `npm run dev` is an optional Vite preview for UI development; use the Node service for disk-folder features. No test browser is needed to use the app.
 
+### Build a portable release
+
+Install the build dependencies, then select a target and the data folder to create inside the app:
+
+```sh
+npm ci
+npm run build:bundle -- --target all --data-dir workspace/data
+npm run build:bundle -- --target darwin-arm64 --data-dir data
+npm run build:bundle -- --target win-x64 --data-dir data
+```
+
+Archives are written to `release/`. The target defaults to the build machine. Use `win-x64`, `win-arm64`, `darwin-x64`, `darwin-arm64`, `linux-x64`, or `linux-arm64` to build one archive. Build `all` on macOS or Linux. Windows can build the Windows targets. The build uses `tar`, downloads and checks the bundled Node.js runtime, and also needs `zip`, `unzip`, and `xz` when cross-building on Linux. Linux releases target glibc-based distributions.
+
+Extract the complete app to a writable folder on a filesystem that supports hard links, such as NTFS, APFS, or ext4. Run the launcher **inside `workspace/data/`** (or inside `data/` if you omit `--data-dir`):
+
+| Platform | Launcher |
+| --- | --- |
+| Windows | `Start.cmd` |
+| macOS | `Start.command` |
+| Linux | `./start.sh` |
+
+Open **http://127.0.0.1:5173**. The launcher uses the supplied Node.js runtime and stores the workspace beside the launcher. You can stop the service and move the entire app folder with its data. To upgrade or migrate an existing workspace, preserve the contents of the selected data folder and use the new archive's launcher. A fresh archive includes only the launcher in that folder. It creates the data files on first use.
+
+To use a different port, pass `--port` to the launcher in a terminal. For example, run `./Start.command --port 5180` on macOS and open **http://127.0.0.1:5180**.
+
 Source files:
 
 - `src/main.js`: editor, rendering, local draft, preview, and controls.
@@ -209,6 +241,6 @@ Source files:
 - `tests/workspace-store.test.js` and `tests/server.test.js`: local storage and API boundary tests.
 - `tests/auth.spec.js`: browser sign-in, QR decoding, admin enrollment, and sign-out.
 
-See `docs/mermaid-renderer-changelog.md`, `docs/file-workspace-changelog.md`, `docs/page-themes-changelog.md`, and `docs/admin-totp-login-changelog.md` for behavior changes, and `THIRD-PARTY-NOTICES.txt` for software licenses.
+See `docs/mermaid-renderer-changelog.md`, `docs/file-workspace-changelog.md`, `docs/page-themes-changelog.md`, `docs/admin-totp-login-changelog.md`, `docs/portable-bundle-changelog.md`, and `docs/audit-log-changelog.md` for behavior changes, and `THIRD-PARTY-NOTICES.txt` for software licenses.
 
 # mermaid-editor

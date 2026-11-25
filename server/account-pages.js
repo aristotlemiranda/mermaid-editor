@@ -8,6 +8,14 @@ const otpInput = `<label>Authenticator code
   <input name="otp" type="text" inputmode="numeric" autocomplete="one-time-code"
     pattern="[0-9]{6}" minlength="6" maxlength="6" required />
 </label>`;
+const htmlCharacters = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+const escapeHtml = (value) => String(value).replace(/[&<>"]/g, (character) => htmlCharacters[character]);
+const administrationIcon = `<svg viewBox="0 0 24 24" aria-hidden="true">
+  <path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Zm-4 9 3 3 5-6" />
+</svg>`;
+const editorIcon = `<svg viewBox="0 0 24 24" aria-hidden="true">
+  <path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18" />
+</svg>`;
 
 function page(title, content, wide = false) {
   return `<!doctype html>
@@ -30,6 +38,9 @@ function page(title, content, wide = false) {
     .brand-light strong { font-weight: 800; }
     .brand-digit { color: #6545c5; }
     .actions { display: flex; align-items: center; gap: 1rem; }
+    .navigation-link { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; }
+    .navigation-link svg { width: 1rem; height: 1rem; flex: none; fill: none;
+      stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
     main { width: min(100% - 2rem, 27rem); margin: 2rem auto; }
     main.wide { width: min(100% - 2rem, 60rem); }
     h1 { margin: 0 0 .5rem; font-size: 1.8rem; line-height: 1.2; }
@@ -41,7 +52,7 @@ function page(title, content, wide = false) {
     .grid .panel { margin: 0; }
     form { display: grid; gap: .875rem; }
     label { display: grid; gap: .25rem; font-weight: 550; }
-    input, button { font: inherit; padding: .55rem .75rem; border: 1px solid #b8b5c5; border-radius: .45rem; }
+    input, button, select { font: inherit; padding: .55rem .75rem; border: 1px solid #b8b5c5; border-radius: .45rem; }
     input { width: 100%; }
     button { width: fit-content; cursor: pointer; background: #fff; color: inherit; }
     button.primary { background: #6545c5; border-color: #6545c5; color: white; }
@@ -60,6 +71,17 @@ function page(title, content, wide = false) {
     .setup img { display: block; width: 220px; max-width: 100%; height: auto; margin: 0 auto .75rem; }
     .setup code { display: block; background: #f2edf9; padding: .65rem; overflow-wrap: anywhere; user-select: all; }
     .setup form { margin-bottom: .75rem; }
+    .page-heading { display: flex; align-items: baseline; justify-content: space-between;
+      flex-wrap: wrap; gap: .25rem 1rem; }
+    .audit-filter { width: fit-content; margin-bottom: 1rem; }
+    .audit-filter select { background: #fff; color: inherit; }
+    .audit-table { overflow-x: auto; }
+    .audit-table table { width: 100%; border-collapse: collapse; text-align: left; }
+    .audit-table th, .audit-table td { border-bottom: 1px solid #e7e7ef;
+      padding: .6rem .75rem; vertical-align: top; }
+    .audit-table time { white-space: nowrap; }
+    .audit-table td:last-child { overflow-wrap: anywhere; min-width: 10rem; }
+    .audit-pagination { justify-content: flex-end; padding: .75rem 0 0; }
     @media (max-width: 640px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   </style>
   <script type="module" src="/account-client.js"></script>
@@ -70,7 +92,10 @@ function page(title, content, wide = false) {
       <img src="${brandIcon}" alt="" width="44" height="44">
       <span>Mermaid <span class="brand-light"><strong>C</strong>ode<strong class="brand-digit">2</strong><strong>G</strong>raph</span></span>
     </a>
-    ${wide ? `<div class="actions"><a href="/">Open editor</a><button id="sign-out" type="button">Sign out</button></div>` : ""}
+    ${wide ? `<div class="actions">
+      <a class="navigation-link" href="/">${editorIcon}<span>Open Editor</span></a>
+      <button id="sign-out" type="button">Sign out</button>
+    </div>` : ""}
   </nav></header>
   <main${wide ? ' class="wide"' : ""}>${content}</main>
 </body>
@@ -96,9 +121,13 @@ export function loginPage(admin, enrolled, expired = false) {
   `);
 }
 
-export function adminPage(enrolled) {
-  return page("Admin panel", `
-    <h1>Admin panel</h1>
+export function adminPage(enrolled, username) {
+  return page("Admin Console", `
+    <div class="page-heading">
+      <h1>Admin Console</h1>
+      <a href="/admin/audit">Audit logs</a>
+    </div>
+    <p>Hello, ${escapeHtml(username)}!</p>
     <p id="page-error" role="alert" hidden></p>
     <section class="panel">
       <h2>Administrator authenticator</h2>
@@ -150,5 +179,45 @@ export function adminPage(enrolled) {
         <button type="button" id="confirm-remove-user" class="danger">Remove user</button>
       </div>
     </dialog>
+  `, true);
+}
+
+export function auditPage({ date, dates, entries, newer, older, unavailable, legacyUnavailable }) {
+  const dateOptions = dates.includes(date) ? dates : [date, ...dates];
+  const rows = entries.map(({ timestamp, localTime, username, role, description }) => `<tr>
+      <td><time datetime="${escapeHtml(timestamp)}">${escapeHtml(localTime)}</time></td>
+      <td>${escapeHtml(username)}</td>
+      <td>${escapeHtml(role)}</td>
+      <td>${escapeHtml(description)}</td>
+    </tr>`).join("");
+  const pageLink = (offset) => `/admin/audit?date=${encodeURIComponent(date)}&amp;offset=${offset}`;
+  return page("Audit logs", `
+    <div class="page-heading">
+      <h1>Audit logs</h1>
+      <a class="navigation-link" href="/admin">${administrationIcon}<span>Admin Console</span></a>
+    </div>
+    <p id="page-error" role="alert" hidden></p>
+    <section class="panel">
+      <label class="audit-filter">Audit date (SGT)
+        <select id="audit-date" name="date">
+          ${dateOptions.map((option) =>
+            `<option value="${escapeHtml(option)}"${option === date ? " selected" : ""}>${escapeHtml(option)}</option>`,
+          ).join("")}
+        </select>
+      </label>
+      ${legacyUnavailable ? '<p role="alert">Could not read the history in audit.json.</p>' : ""}
+      ${unavailable ? `<p role="alert">Could not read the audit file for ${escapeHtml(date)}.</p>` : ""}
+      ${rows ? `<div class="audit-table" tabindex="0" role="region" aria-label="Audit activity">
+        <table aria-label="Audit activity">
+          <thead><tr><th scope="col">Time (SGT)</th><th scope="col">Username</th>
+            <th scope="col">Role</th><th scope="col">Action</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>` : unavailable ? "" : "<p>No audit entries for this date.</p>"}
+      ${newer !== null || older !== null ? `<nav class="audit-pagination" aria-label="Audit log pages">
+        ${newer !== null ? `<a href="${pageLink(newer)}">Newer entries</a>` : ""}
+        ${older !== null ? `<a href="${pageLink(older)}">Older entries</a>` : ""}
+      </nav>` : ""}
+    </section>
   `, true);
 }

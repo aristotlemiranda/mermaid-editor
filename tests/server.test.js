@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { TOTP } from "otpauth";
 import { createServer as createViteServer } from "vite";
 import { createWorkspaceServer } from "../server/app.js";
+import { createAuditStore } from "../server/audit-store.js";
 
 async function fixture(t, { now, authenticate = true, initialUsers, sessionHours } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mermaid-server-"));
@@ -199,6 +200,206 @@ test("HTTP API creates, edits, saves, and opens actual files", async (t) => {
   assert.equal("hash" in workspace.body.saved[0], false);
 });
 
+test("audit files are created only by events and switch dates at Singapore midnight", (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mermaid-daily-audit-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  let time = Date.parse("2026-11-25T15:59:59Z");
+  const audit = createAuditStore(dataDir, () => time);
+
+  assert.deepEqual(audit.page().entries, []);
+  assert.deepEqual(readdirSync(dataDir), []);
+  const admin = { username: "admin", role: "admin" };
+  audit.record(admin, "login");
+  assert.deepEqual(readdirSync(dataDir), ["audit-2026-11-25.json"]);
+  time += 1000;
+  audit.record(admin, "logout");
+  assert.deepEqual(readdirSync(dataDir).sort(), ["audit-2026-11-25.json", "audit-2026-11-26.json"]);
+  assert.equal(JSON.parse(readFileSync(join(dataDir, "audit-2026-11-26.json"), "utf8"))[0].timestamp,
+    "2026-11-25T16:00:00.000Z");
+
+  const latest = audit.page();
+  assert.equal(latest.date, "2026-11-26");
+  assert.deepEqual(latest.dates, ["2026-11-26", "2026-11-25"]);
+  assert.deepEqual(latest.entries.map(({ action, localTime }) => [action, localTime]),
+    [["logout", "2026-11-26 00:00:00"]]);
+  assert.equal(audit.page({ date: "2026-11-25" }).entries[0].action, "login");
+  assert.deepEqual(audit.page({ date: "2026-11-24" }).entries, []);
+  assert.deepEqual(readdirSync(dataDir).sort(), ["audit-2026-11-25.json", "audit-2026-11-26.json"]);
+});
+
+test("older JSON audit entries appear on their Singapore dates without changing stored history", (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mermaid-older-audit-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const entries = [
+    { timestamp: "2026-11-24T14:00:00.000Z", username: "alice", role: "user", action: "login" },
+    { timestamp: "2026-11-24T16:05:00.000Z", username: "alice", role: "user", action: "file_created", fileName: "Original.mmd" },
+    { timestamp: "2026-11-25T08:00:00.000Z", username: "admin", role: "admin", action: "session_settings_updated" },
+  ];
+  const auditPath = join(dataDir, "audit.json");
+  writeFileSync(auditPath, JSON.stringify(entries));
+  const audit = createAuditStore(dataDir, () => Date.parse("2026-11-25T09:00:00Z"));
+  audit.record({ username: "admin", role: "admin" }, "login");
+  assert.deepEqual(audit.page({ date: "2026-11-25" }).entries.map(({ description }) => description), [
+    "Admin signed in", "Admin updated session settings", 'alice created file "Original.mmd"',
+  ]);
+  assert.deepEqual(audit.page({ date: "2026-11-24" }).entries.map(({ description }) => description),
+    ["alice signed in"]);
+  assert.deepEqual(JSON.parse(readFileSync(auditPath, "utf8")), entries);
+});
+
+test("audit records successful admin, session, and file activity without private payloads", async (t) => {
+  const timestamp = 1700000000000;
+  const now = () => timestamp;
+  const { root, url, server, distDir, cookie, json: adminJson } = await fixture(t, { now });
+  const dataDir = join(root, "data");
+  const auditPath = join(dataDir, "audit-2023-11-15.json");
+  const readAudit = () => readFileSync(auditPath, "utf8");
+  const created = await adminJson(`${url}/api/admin/users`, {
+    method: "POST", body: { username: "Alice" },
+  });
+  assert.equal(created.response.status, 201);
+  const otp = new TOTP({ secret: created.body.secret }).generate({ timestamp });
+  const login = (otp) => json(`${url}/api/auth/login`, {
+    method: "POST", body: { username: "ALICE", otp },
+  });
+  assert.equal((await login("failed-token")).response.status, 401);
+  const userCookie = sessionCookie(await login(otp));
+  const headers = { Cookie: userCookie };
+  const user = (path, method, body) => json(url + path, { method, headers, body });
+
+  const draft = (await user("/api/drafts", "POST", { code: "private-original" })).body;
+  const draftPath = `/api/drafts/${draft.id}`;
+  const changes = { code: "private-change", title: "private-title" };
+  assert.equal((await user(draftPath, "PUT", changes)).response.status, 200);
+  assert.equal((await user(draftPath, "PUT", changes)).response.status, 200);
+  assert.equal((await user(`${draftPath}/save`, "POST", { name: "../invalid" })).response.status, 400);
+  assert.equal((await user(`${draftPath}/save`, "POST", { name: "A & B" })).response.status, 200);
+  const open = () => user("/api/saved/A%20%26%20B.mmd/open", "POST", {});
+  const reopened = (await open()).body;
+  assert.equal((await open()).body.id, reopened.id);
+  const reopenPath = `/api/drafts/${reopened.id}`;
+  assert.equal((await user(reopenPath, "PUT", { ...changes, code: "private-overwrite" })).response.status, 200);
+  assert.equal((await user(`${reopenPath}/save`, "POST", {})).response.status, 200);
+  const unchanged = (await open()).body;
+  assert.equal((await user(`/api/drafts/${unchanged.id}/save`, "POST", {})).response.status, 200);
+
+  const auditUrl = `${url}/admin/audit`;
+  assert.equal((await fetch(auditUrl, { redirect: "manual" })).headers.get("location"), "/admin/login");
+  assert.equal((await fetch(auditUrl, { headers })).status, 403);
+  const adminPage = await fetch(`${url}/admin`, { headers: { Cookie: cookie } });
+  assert.match(await adminPage.text(), /href="\/admin\/audit"[^>]*>Audit logs<\/a>/);
+  const screen = await fetch(auditUrl, { headers: { Cookie: cookie } });
+  assert.equal(screen.status, 200);
+  assert.equal(screen.headers.get("cache-control"), "no-store");
+  const html = await screen.text();
+  assert.match(html, /<h1>Audit logs<\/h1>/);
+  assert.match(html, /alice created file &quot;A &amp; B\.mmd&quot;/);
+  assert.match(html, /alice updated file &quot;A &amp; B\.mmd&quot;/);
+  assert.ok(html.indexOf("alice updated file") < html.indexOf("alice created file"));
+  assert.equal((await fetch(`${auditUrl}?offset=-1`, { headers: { Cookie: cookie } })).status, 400);
+
+  assert.equal((await user("/api/auth/logout", "POST", {})).response.status, 200);
+  assert.equal((await user("/api/auth/logout", "POST", {})).response.status, 200);
+  assert.equal((await adminJson(`${url}/api/admin/users/ALICE`, { method: "DELETE" })).response.status, 200);
+  assert.equal((await adminJson(`${url}/api/auth/logout`, { method: "POST", body: {} })).response.status, 200);
+
+  const entry = (username, role, action, details = {}) => ({
+    timestamp: new Date(timestamp).toISOString(), username, role, action, ...details,
+  });
+  const admin = (action, details) => entry("admin", "admin", action, details);
+  const alice = (action, details) => entry("alice", "user", action, details);
+  const events = [
+    admin("login"),
+    admin("user_created", { targetUsername: "alice" }),
+    alice("login"),
+    alice("draft_created", { draftId: draft.id }),
+    alice("draft_updated", { draftId: draft.id }),
+    alice("file_created", { draftId: draft.id, fileName: "A & B.mmd" }),
+    alice("draft_created", { draftId: reopened.id, fileName: "A & B.mmd" }),
+    alice("draft_updated", { draftId: reopened.id, fileName: "A & B.mmd" }),
+    alice("file_updated", { draftId: reopened.id, fileName: "A & B.mmd" }),
+    alice("draft_created", { draftId: unchanged.id, fileName: "A & B.mmd" }),
+    alice("logout"),
+    admin("user_removed", { targetUsername: "alice" }),
+    admin("logout"),
+  ];
+  const raw = readAudit();
+  const audit = JSON.parse(raw);
+  assert.deepEqual(audit.map(({ description, ...entry }) => entry), events);
+  for (const [action, description] of [
+    ["user_created", 'Admin created user "alice"'],
+    ["user_removed", 'Admin deleted user "alice"'],
+    ["file_created", 'alice created file "A & B.mmd"'],
+    ["file_updated", 'alice updated file "A & B.mmd"'],
+  ]) assert.equal(audit.find((entry) => entry.action === action).description, description);
+  if (process.platform !== "win32") assert.equal(statSync(auditPath).mode & 0o777, 0o600);
+  for (const privateValue of [
+    created.body.secret, JSON.stringify(otp), cookie.split("=")[1], userCookie.split("=")[1],
+    "private-original", "private-change", "private-title", "private-overwrite", "failed-token", root,
+  ]) assert.equal(raw.includes(privateValue), false);
+
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  const restarted = createWorkspaceServer({ dataDir, distDir, now });
+  restarted.listen(0, "127.0.0.1");
+  await once(restarted, "listening");
+  t.after(() => new Promise((resolve) => restarted.close(resolve)));
+  const newUrl = `http://127.0.0.1:${restarted.address().port}`;
+  const newCookie = await bootstrapAdmin(newUrl);
+  assert.deepEqual(JSON.parse(readAudit()).map(({ description, ...entry }) => entry), [...events, admin("login")]);
+  const history = await fetch(`${newUrl}/admin/audit`, { headers: { Cookie: newCookie } });
+  assert.match(await history.text(), /A &amp; B\.mmd/);
+});
+
+test("audit screen paginates the selected Singapore date newest first", async (t) => {
+  const { root, url, cookie } = await fixture(t, { now: () => Date.parse("2023-11-16T10:00:00Z") });
+  const events = Array.from({ length: 51 }, (_, index) => ({
+    timestamp: new Date(1700000000000 + index).toISOString(),
+    username: `user-${index}`, role: "user", action: "login",
+  }));
+  writeFileSync(join(root, "data", "audit-2023-11-15.json"), JSON.stringify(events));
+  const auditUrl = `${url}/admin/audit`;
+  const page = async (suffix) => (await fetch(auditUrl + suffix, { headers: { Cookie: cookie } })).text();
+  const defaultPage = await page("");
+  assert.match(defaultPage, /value="2023-11-16" selected/);
+  assert.doesNotMatch(defaultPage, /user-50<\/td>/);
+  const latest = await page("?date=2023-11-15");
+  assert.match(latest, /Time \(SGT\)/);
+  assert.match(latest, /2023-11-15 06:13:20/);
+  assert.match(latest, /value="2023-11-15" selected/);
+  assert.equal(latest.match(/<tbody>([\s\S]+)<\/tbody>/)[1].match(/<tr>/g).length, 50);
+  assert.ok(latest.indexOf("user-50</td>") < latest.indexOf("user-1</td>"));
+  assert.doesNotMatch(latest, /user-0<\/td>/);
+  assert.match(latest, /date=2023-11-15&amp;offset=50">Older entries/);
+  const oldest = await page("?date=2023-11-15&offset=50");
+  assert.match(oldest, /user-0<\/td>/);
+  assert.doesNotMatch(oldest, /user-1<\/td>/);
+  assert.match(oldest, /date=2023-11-15&amp;offset=0">Newer entries/);
+  for (const invalid of ["2023-11-31", "../admin.json", "2023-11-1"]) {
+    assert.equal((await fetch(auditUrl + "?date=" + encodeURIComponent(invalid), {
+      headers: { Cookie: cookie },
+    })).status, 400);
+  }
+});
+
+test("an unavailable audit file preserves successful operations and existing audit data", async (t) => {
+  const { root, url, cookie, json: adminJson } = await fixture(t, { now: () => 1700000000000 });
+  const auditPath = join(root, "data", "audit-2023-11-15.json");
+  const previousPath = join(root, "data", "audit-2023-11-14.json");
+  writeFileSync(previousPath, JSON.stringify([
+    { timestamp: "2023-11-14T12:00:00.000Z", username: "older-user", role: "user", action: "login" },
+  ]));
+  writeFileSync(auditPath, "malformed existing log\n");
+  const created = await adminJson(`${url}/api/drafts`, {
+    method: "POST", body: { code: "saved despite audit failure" },
+  });
+  assert.equal(created.response.status, 201);
+  assert.equal((await adminJson(`${url}/api/drafts/${created.body.id}`)).response.status, 200);
+  const screen = (suffix = "") => fetch(`${url}/admin/audit${suffix}`, { headers: { Cookie: cookie } });
+  assert.match(await (await screen()).text(), /Could not read the audit file for 2023-11-15/);
+  assert.match(await (await screen("?date=2023-11-14")).text(), /older-user signed in/);
+  assert.equal(readFileSync(auditPath, "utf8"), "malformed existing log\n");
+});
+
 test("server serves only the app and never exposes data or source files", async (t) => {
   const { url, json, cookie } = await fixture(t);
   await json(`${url}/api/drafts`, {
@@ -215,6 +416,8 @@ test("server serves only the app and never exposes data or source files", async 
     "/data/admin.json",
     "/data/users.json",
     "/data/session-config.json",
+    "/data/audit.json",
+    "/data/audit-2023-11-15.json",
     "/server.mjs",
     "/src/main.js",
     "/api/unknown",
@@ -465,7 +668,7 @@ test("the admin cookie must match the session in admin.json", async (t) => {
 test("configured expiry pauses access and allows explicit renewal only during the 30-minute grace period", async (t) => {
   const start = 1700000000000;
   let timestamp = start;
-  const { root, url, json: adminJson } = await fixture(t, {
+  const { root, url, cookie, json: adminJson } = await fixture(t, {
     now: () => timestamp, sessionHours: 1,
   });
   const hour = 60 * 60 * 1000;
@@ -485,6 +688,15 @@ test("configured expiry pauses access and allows explicit renewal only during th
   })).body, { sessionHours: 2, graceMinutes: 10 });
   assert.deepEqual(JSON.parse(readFileSync(join(root, "data", "session-config.json"), "utf8")),
     { sessionHours: 2, graceMinutes: 10 });
+  const audit = JSON.parse(readFileSync(join(root, "data", "audit-2023-11-15.json"), "utf8"));
+  assert.deepEqual(audit.map(({ action }) => action), ["login", "session_settings_updated"]);
+  const { previousSettings, newSettings, description } = audit.at(-1);
+  assert.deepEqual(previousSettings, { sessionHours: 1, graceMinutes: 30 });
+  assert.deepEqual(newSettings, { sessionHours: 2, graceMinutes: 10 });
+  const change = "Admin updated session settings from 1 h session, 30 min grace to 2 h session, 10 min grace";
+  assert.equal(description, change);
+  const screen = await fetch(`${url}/admin/audit`, { headers: { Cookie: cookie } });
+  assert.ok((await screen.text()).includes(change));
   assert.equal(savedExpiry(), start + hour);
   timestamp += hour - 1;
   assert.equal((await session()).response.status, 200);
@@ -535,6 +747,11 @@ test("admin OTP activation persists across restart and disables password-only si
   assert.equal((await confirm("wrong")).response.status, 401);
   assert.equal((await confirm(totp.generate({ timestamp }))).response.status, 200);
   assert.equal(readAdmin().totpSecret, replacement.body.secret);
+  const audit = JSON.parse(readFileSync(join(dataDir, "audit-2023-11-15.json"), "utf8"));
+  assert.deepEqual(audit.at(-1), {
+    timestamp: new Date(timestamp).toISOString(), username: "admin", role: "admin",
+    action: "admin_authenticator_enabled", description: "Admin enabled their authenticator",
+  });
 
   await new Promise((resolve, reject) =>
     server.close((error) => error ? reject(error) : resolve()));
@@ -676,12 +893,16 @@ test("the development server keeps account and workspace files private", async (
   });
   mkdirSync(join(root, "data", "saved"), { recursive: true });
   mkdirSync(join(root, "custom-data"));
-  for (const file of ["data/admin.json", "custom-data/users.json", "data/saved/demo.mmd"]) {
+  const privateFiles = [
+    "data/admin.json", "custom-data/users.json", "custom-data/audit.json",
+    "custom-data/audit-2023-11-15.json", "data/saved/demo.mmd",
+  ];
+  for (const file of privateFiles) {
     writeFileSync(join(root, file), "{}");
   }
   await vite.listen();
   const url = `http://127.0.0.1:${vite.httpServer.address().port}`;
-  for (const path of ["/data/admin.json", "/custom-data/users.json", "/data/saved/demo.mmd"]) {
-    assert.equal((await fetch(url + path)).status, 403, path);
+  for (const file of privateFiles) {
+    assert.equal((await fetch(`${url}/${file}`)).status, 403, file);
   }
 });

@@ -17,6 +17,8 @@ export default defineConfig({
         "admin.json",
         "users.json",
         "session-config.json",
+        "audit.json",
+        "audit-*.json",
         ".workspace-*.tmp",
         "**/data/{drafts,saved}/**",
         ...(customDataDir

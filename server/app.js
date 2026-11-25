@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createWorkspaceStore, defaultDataDir, WorkspaceError } from "./workspace-store.js";
 import { createAuth } from "./auth.js";
-import { adminPage, loginPage } from "./account-pages.js";
+import { createAuditStore } from "./audit-store.js";
+import { adminPage, auditPage, loginPage } from "./account-pages.js";
 
 const defaultDistDir = fileURLToPath(new URL("../dist", import.meta.url));
 const accountClient = readFileSync(new URL("./account-client.js", import.meta.url));
@@ -181,7 +182,8 @@ export function createApp({
   distDir = defaultDistDir,
   now,
 } = {}) {
-  const auth = createAuth(dataDir, now);
+  const audit = createAuditStore(dataDir, now);
+  const auth = createAuth(dataDir, now, audit);
   return async (request, response) => {
     try {
       validateRequest(request);
@@ -212,11 +214,17 @@ export function createApp({
           }
           return sendPage(response, html, accountCsp);
         }
-        if (path === "/admin") {
+        if (path === "/admin" || path === "/admin/audit") {
           if (!auth.getSession(request)) return redirect(response, "/admin/login");
           const session = auth.requireSession(request, true);
+          const page = path === "/admin/audit"
+            ? auditPage(audit.page({
+              date: url.searchParams.get("date") ?? undefined,
+              offset: url.searchParams.get("offset") ?? undefined,
+            }))
+            : adminPage(auth.adminEnrolled(), session.identity.username);
           return sendPage(response, withSessionPrompt(
-            adminPage(auth.adminEnrolled()), auth.sessionWindow(session), "/admin/login", "",
+            page, auth.sessionWindow(session), "/admin/login", "",
           ), accountCsp);
         }
         if (path === "/" || path === "/index.html") {
@@ -230,20 +238,21 @@ export function createApp({
           return sendPage(response, withSessionPrompt(html, auth.sessionWindow(session), "/login", ""));
         }
       }
-      if (/^\/api\/(?:workspace$|drafts(?:\/|$)|saved(?:\/|$))/.test(path))
-        auth.requireSession(request);
+      const workspaceSession = /^\/api\/(?:workspace$|drafts(?:\/|$)|saved(?:\/|$))/.test(path)
+        ? auth.requireSession(request)
+        : null;
+      const record = (action, details) => audit.record(workspaceSession.identity, action, details);
       if (method === "GET" && path === "/api/workspace")
         return sendJson(
           response,
           200,
           store.workspace(listingOptions(url.searchParams)),
         );
-      if (method === "POST" && path === "/api/drafts")
-        return sendJson(
-          response,
-          201,
-          store.createDraft(await readJson(request)),
-        );
+      if (method === "POST" && path === "/api/drafts") {
+        const draft = store.createDraft(await readJson(request));
+        record("draft_created", { draftId: draft.id });
+        return sendJson(response, 201, draft);
+      }
       let match = path.match(/^\/api\/drafts\/([^/]+)$/);
       if (match && method === "GET")
         return sendJson(response, 200, store.getDraft(decodePart(match[1])));
@@ -251,14 +260,14 @@ export function createApp({
         return sendJson(
           response,
           200,
-          store.updateDraft(decodePart(match[1]), await readJson(request)),
+          store.updateDraft(decodePart(match[1]), await readJson(request), record),
         );
       match = path.match(/^\/api\/drafts\/([^/]+)\/save$/);
       if (match && method === "POST")
         return sendJson(
           response,
           200,
-          store.saveDraft(decodePart(match[1]), await readJson(request)),
+          store.saveDraft(decodePart(match[1]), await readJson(request), record),
         );
       match = path.match(/^\/api\/saved\/([^/]+)$/);
       if (match && method === "GET")
@@ -266,7 +275,7 @@ export function createApp({
       match = path.match(/^\/api\/saved\/([^/]+)\/open$/);
       if (match && method === "POST") {
         await readJson(request);
-        return sendJson(response, 200, store.openSaved(decodePart(match[1])));
+        return sendJson(response, 200, store.openSaved(decodePart(match[1]), record));
       }
       throw new WorkspaceError(
         404,

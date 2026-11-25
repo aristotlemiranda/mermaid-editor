@@ -44,7 +44,7 @@ if (loginForm) {
       Object.fromEntries(new FormData(loginForm)));
     location.replace(session.role === "admin" ? "/admin" : "/");
   });
-} else {
+} else if ($("setup-dialog")) {
   const dialog = $("setup-dialog");
   const confirmForm = $("confirm-setup");
   const setupError = $("setup-error");
@@ -160,12 +160,21 @@ if (loginForm) {
     confirmForm.reset();
     showError(setupError);
   });
-  action($("sign-out"), "click", async () => {
+  refreshUsers().catch((error) => showError(pageError, error.message));
+}
+
+const signOut = $("sign-out");
+if (signOut) {
+  action(signOut, "click", async () => {
     await request("/api/auth/logout", {});
     location.replace("/login");
   });
-  refreshUsers().catch((error) => showError(pageError, error.message));
 }
+
+const auditDate = $("audit-date");
+auditDate?.addEventListener("change", () => {
+  location.search = new URLSearchParams({ date: auditDate.value }).toString();
+});
 
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();

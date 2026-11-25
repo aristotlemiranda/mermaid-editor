@@ -8,7 +8,8 @@
     "start": "node server.mjs",
     "dev": "vite --host 127.0.0.1",
     "build": "node scripts/generate-manual.mjs && node scripts/generate-notices.mjs && vite build",
-    "test": "node --test tests/workspace-store.test.js tests/server.test.js && playwright test"
+    "build:bundle": "node scripts/build-bundle.mjs",
+    "test": "node --test tests/workspace-store.test.js tests/server.test.js tests/build-bundle.test.js && playwright test"
   },
   "dependencies": {
     "@codemirror/commands": "^6.8.1",

@@ -38,6 +38,13 @@ async function readEnrollment(page, username) {
 test("admin manages a user and switches their own account to authenticator sign-in", async ({ page }) => {
   const dataDir = mkdtempSync(join(tmpdir(), "mermaid-auth-tests-"));
   let timestamp = 1700000000000;
+  writeFileSync(join(dataDir, "audit-2023-11-14.json"), JSON.stringify([{
+    timestamp: "2023-11-14T15:30:00.000Z",
+    username: "previous-user",
+    role: "user",
+    action: "file_created",
+    fileName: "Previous.mmd",
+  }]));
   const server = createWorkspaceServer({ dataDir, now: () => timestamp });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -52,8 +59,22 @@ test("admin manages a user and switches their own account to authenticator sign-
     await page.getByLabel("Username").fill("admin");
     await page.getByLabel("Password").fill("admin");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Admin panel" })).toBeVisible();
-    await expect(page).toHaveTitle("Admin panel · Mermaid Code2Graph");
+    const adminConsoleHeading = page.getByRole("heading", { name: "Admin Console" });
+    await expect(adminConsoleHeading).toBeVisible();
+    await expect(page).toHaveTitle("Admin Console · Mermaid Code2Graph");
+    await expect(page.getByText("Hello, admin!", { exact: true })).toBeVisible();
+    const openEditor = page.getByRole("link", { name: "Open Editor", exact: true });
+    await expect(openEditor.locator("svg")).toBeVisible();
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    await openEditor.click();
+    await expect(page.locator(".app-header").getByText("Hello, admin!", { exact: true })).toBeInViewport();
+    const adminConsoleLink = page.getByRole("link", { name: "Admin Console", exact: true });
+    await expect(adminConsoleLink.locator("svg")).toBeVisible();
+    expect(await page.locator(".app-header").evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(320);
+    await adminConsoleLink.click();
+    await expect(adminConsoleHeading).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
 
     await page.getByLabel("New username").fill("alice");
     await page.getByRole("button", { name: "Create user" }).click();
@@ -76,11 +97,11 @@ test("admin manages a user and switches their own account to authenticator sign-
     await expect(page.locator("#render-status")).toHaveText("Up to date");
     const header = page.locator(".app-header");
     await page.setViewportSize({ width: 320, height: 844 });
-    await expect(header.getByText("alice", { exact: true })).toBeInViewport();
+    await expect(header.getByText("Hello, alice!", { exact: true })).toBeInViewport();
     await expect(header).not.toContainText("Yours, on your device");
     expect(await header.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(320);
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole("link", { name: "Admin panel" })).toBeHidden();
+    await expect(adminConsoleLink).toBeHidden();
     const denied = await page.request.get(`${url}/admin`);
     expect(denied.status()).toBe(403);
     const unsavedCode = "flowchart LR\n A[Unsaved draft] --> B";
@@ -100,7 +121,7 @@ test("admin manages a user and switches their own account to authenticator sign-
     await page.getByLabel("Username").fill("admin");
     await page.getByLabel("Authenticator code").fill(admin.generate({ timestamp }));
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Admin panel" })).toBeVisible();
+    await expect(adminConsoleHeading).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
     const remove = page.getByRole("button", { name: "Remove alice", exact: true });
@@ -115,6 +136,26 @@ test("admin manages a user and switches their own account to authenticator sign-
     await expect(page.getByText("alice removed.", { exact: false })).toBeVisible();
     await page.reload();
     await expect(page.getByText("No users yet.")).toBeVisible();
+
+    await page.getByRole("link", { name: "Audit logs" }).click();
+    await expect(adminConsoleLink.locator("svg")).toBeVisible();
+    await expect(page).toHaveURL(`${url}/admin/audit`);
+    const audit = page.getByRole("table", { name: "Audit activity" });
+    await expect(audit.getByRole("row").nth(1)).toContainText('Admin deleted user "alice"');
+    await expect(audit.getByRole("cell", { name: 'Admin created user "alice"' })).toBeVisible();
+    await expect(audit.getByRole("row").filter({ hasText: "signed out" })).toHaveCount(2);
+    const auditDate = page.getByLabel("Audit date (SGT)");
+    await expect(auditDate).toHaveValue("2023-11-15");
+    await auditDate.selectOption("2023-11-14");
+    await expect(page).toHaveURL(`${url}/admin/audit?date=2023-11-14`);
+    await expect(page.getByRole("button", { name: "View date" })).toHaveCount(0);
+    await expect(auditDate).toHaveValue("2023-11-14");
+    await expect(audit.getByRole("cell", { name: 'previous-user created file "Previous.mmd"' })).toBeVisible();
+    await expect(audit.getByRole("cell", { name: "2023-11-14 23:30:00" })).toBeVisible();
+    await expect(audit.getByRole("cell", { name: 'Admin deleted user "alice"' })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(`${url}/login`);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     rmSync(dataDir, { recursive: true, force: true });

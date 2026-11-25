@@ -82,7 +82,9 @@ test("opening a saved file copies it once and reuses edited drafts after restart
     "flowchart LR\n A --> B",
   );
   const original = store.getSaved("Original.mmd");
-  const draft = store.openSaved(original.name);
+  const events = [];
+  const record = (action, details) => events.push({ action, ...details });
+  const draft = store.openSaved(original.name, record);
   assert.equal(draft.code, original.code);
   assert.equal(draft.sourceName, original.name);
   assert.equal(draft.sourceHash, original.hash);
@@ -90,11 +92,12 @@ test("opening a saved file copies it once and reuses edited drafts after restart
     code: "flowchart LR\n A --> C",
     title: "Unsaved changes",
   });
-  const reopened = createWorkspaceStore({ dataDir }).openSaved(original.name);
+  const reopened = createWorkspaceStore({ dataDir }).openSaved(original.name, record);
   assert.equal(reopened.id, draft.id);
   assert.equal(reopened.title, "Unsaved changes");
   assert.match(reopened.code, /A --> C/);
   assert.equal(store.getSaved(original.name).code, original.code);
+  assert.deepEqual(events, [{ action: "draft_created", draftId: draft.id, fileName: original.name }]);
 });
 
 test("Save overwrites its origin and the next open creates a fresh draft", (t) => {
