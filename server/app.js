@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,24 +9,32 @@ import { createAuditStore } from "./audit-store.js";
 import { adminPage, auditPage, loginPage } from "./account-pages.js";
 
 const defaultDistDir = fileURLToPath(new URL("../dist", import.meta.url));
-const accountClient = readFileSync(new URL("./account-client.js", import.meta.url));
-const sessionClient = readFileSync(new URL("./session-client.js", import.meta.url));
+const browserScripts = new Map([
+  ["/account-client.js", readFileSync(new URL("./account-client.js", import.meta.url))],
+  ["/session-client.js", readFileSync(new URL("./session-client.js", import.meta.url))],
+  ["/profile-client.js", readFileSync(new URL("../shared/profile-client.js", import.meta.url))],
+]);
 const accountCsp = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const maxBodyBytes = 1024 * 1024;
 
-function validateRequest(request) {
+function validateRequest(request, networkAccess) {
   const host = request.headers.host;
-  const port = request.socket.localPort;
-  const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
-  if (port === 80) allowedHosts.push("127.0.0.1", "localhost");
-  if (!allowedHosts.includes(host))
+  const { encrypted, localAddress, localPort: port } = request.socket;
+  const protocol = encrypted ? "https" : "http";
+  const defaultPort = encrypted ? 443 : 80;
+  const allowedAddresses = networkAccess && localAddress !== "127.0.0.1"
+    ? [localAddress]
+    : ["127.0.0.1", "localhost"];
+  if (!allowedAddresses.some(
+    (address) => host === `${address}:${port}` || (port === defaultPort && host === address),
+  ))
     throw new WorkspaceError(
       400,
       "INVALID_HOST",
       "Use the local workspace address.",
     );
   const origin = request.headers.origin;
-  if (origin !== undefined && origin !== `http://${host}`)
+  if (origin !== undefined && origin !== `${protocol}://${host}`)
     throw new WorkspaceError(
       400,
       "INVALID_ORIGIN",
@@ -181,24 +190,26 @@ export function createApp({
   store = createWorkspaceStore({ dataDir }),
   distDir = defaultDistDir,
   now,
+  networkAccess = false,
 } = {}) {
   const audit = createAuditStore(dataDir, now);
   const auth = createAuth(dataDir, now, audit);
   return async (request, response) => {
     try {
-      validateRequest(request);
+      validateRequest(request, networkAccess);
       const url = new URL(request.url, "http://localhost");
       const path = url.pathname;
       const method = request.method;
       if (await auth.handle(request, response, path, { readJson, sendJson })) return;
       if (method === "GET") {
-        if (path === "/account-client.js" || path === "/session-client.js") {
+        const script = browserScripts.get(path);
+        if (script) {
           response.writeHead(200, {
             "Content-Type": "text/javascript; charset=utf-8",
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
           });
-          return response.end(path === "/account-client.js" ? accountClient : sessionClient);
+          return response.end(script);
         }
         if (path === "/login" || path === "/admin/login") {
           const admin = path === "/admin/login";
@@ -217,12 +228,14 @@ export function createApp({
         if (path === "/admin" || path === "/admin/audit") {
           if (!auth.getSession(request)) return redirect(response, "/admin/login");
           const session = auth.requireSession(request, true);
+          const { username } = session.identity;
+          const { pageTheme } = auth.preferences(session.identity);
           const page = path === "/admin/audit"
             ? auditPage(audit.page({
               date: url.searchParams.get("date") ?? undefined,
               offset: url.searchParams.get("offset") ?? undefined,
-            }))
-            : adminPage(auth.adminEnrolled(), session.identity.username);
+            }), { username, pageTheme })
+            : adminPage(auth.adminEnrolled(), username, pageTheme);
           return sendPage(response, withSessionPrompt(
             page, auth.sessionWindow(session), "/admin/login", "",
           ), accountCsp);
@@ -301,6 +314,7 @@ export function createApp({
   };
 }
 
-export function createWorkspaceServer(options) {
-  return createServer(createApp(options));
+export function createWorkspaceServer({ tls, ...options } = {}) {
+  const app = createApp(options);
+  return tls ? createSecureServer(tls, app) : createServer(app);
 }
