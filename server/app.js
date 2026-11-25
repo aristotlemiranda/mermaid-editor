@@ -2,9 +2,15 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createWorkspaceStore, WorkspaceError } from "./workspace-store.js";
+import { createWorkspaceStore, defaultDataDir, WorkspaceError } from "./workspace-store.js";
+import { createAuth } from "./auth.js";
+import { createAuditStore } from "./audit-store.js";
+import { adminPage, auditPage, loginPage } from "./account-pages.js";
 
 const defaultDistDir = fileURLToPath(new URL("../dist", import.meta.url));
+const accountClient = readFileSync(new URL("./account-client.js", import.meta.url));
+const sessionClient = readFileSync(new URL("./session-client.js", import.meta.url));
+const accountCsp = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const maxBodyBytes = 1024 * 1024;
 
 function validateRequest(request) {
@@ -114,6 +120,27 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
+function redirect(response, location) {
+  response.writeHead(302, { Location: location, "Cache-Control": "no-store" });
+  response.end();
+}
+
+function sendPage(response, html, csp) {
+  response.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    ...(csp ? { "Content-Security-Policy": csp } : {}),
+  });
+  response.end(html);
+}
+
+function withSessionPrompt(html, { expiresIn, renewFor }, signIn, resume) {
+  return html.replace("<head>", `<head>
+    <script defer src="/session-client.js" data-expires-in="${expiresIn}"
+      data-renew-for="${renewFor}" data-sign-in="${signIn}" data-resume="${resume}"></script>`);
+}
+
 function decodePart(value) {
   try {
     return decodeURIComponent(value);
@@ -150,37 +177,82 @@ function listingOptions(params) {
 }
 
 export function createApp({
-  store = createWorkspaceStore(),
+  dataDir = process.env.MERMAID_DATA_DIR || defaultDataDir,
+  store = createWorkspaceStore({ dataDir }),
   distDir = defaultDistDir,
+  now,
 } = {}) {
+  const audit = createAuditStore(dataDir, now);
+  const auth = createAuth(dataDir, now, audit);
   return async (request, response) => {
     try {
       validateRequest(request);
       const url = new URL(request.url, "http://localhost");
       const path = url.pathname;
       const method = request.method;
-      if (method === "GET" && (path === "/" || path === "/index.html")) {
-        const html = readFileSync(join(distDir, "index.html"));
-        response.writeHead(200, {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-          "X-Content-Type-Options": "nosniff",
-        });
-        response.end(html);
-        return;
+      if (await auth.handle(request, response, path, { readJson, sendJson })) return;
+      if (method === "GET") {
+        if (path === "/account-client.js" || path === "/session-client.js") {
+          response.writeHead(200, {
+            "Content-Type": "text/javascript; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          return response.end(path === "/account-client.js" ? accountClient : sessionClient);
+        }
+        if (path === "/login" || path === "/admin/login") {
+          const admin = path === "/admin/login";
+          const session = auth.getSession(request);
+          if (session && (!admin || session.identity.role === "admin"))
+            return redirect(response, admin ? "/admin" : "/");
+          const expired = url.searchParams.get("reason") === "session-expired";
+          let html = loginPage(admin, auth.adminEnrolled(), expired);
+          const renewable = auth.getSession(request, { allowRenewal: true });
+          if (!expired && renewable && !session) {
+            const resume = admin && renewable.identity.role === "admin" ? "/admin" : "/";
+            html = withSessionPrompt(html, auth.sessionWindow(renewable), path, resume);
+          }
+          return sendPage(response, html, accountCsp);
+        }
+        if (path === "/admin" || path === "/admin/audit") {
+          if (!auth.getSession(request)) return redirect(response, "/admin/login");
+          const session = auth.requireSession(request, true);
+          const page = path === "/admin/audit"
+            ? auditPage(audit.page({
+              date: url.searchParams.get("date") ?? undefined,
+              offset: url.searchParams.get("offset") ?? undefined,
+            }))
+            : adminPage(auth.adminEnrolled(), session.identity.username);
+          return sendPage(response, withSessionPrompt(
+            page, auth.sessionWindow(session), "/admin/login", "",
+          ), accountCsp);
+        }
+        if (path === "/" || path === "/index.html") {
+          const session = auth.getSession(request);
+          if (!session) return redirect(response, "/login");
+          const { pageTheme, previewTheme } = auth.preferences(session.identity);
+          const html = readFileSync(join(distDir, "index.html"), "utf8").replace(
+            "<head>",
+            `<head><meta name="mermaid-account-themes" content="${pageTheme} ${previewTheme}">`,
+          );
+          return sendPage(response, withSessionPrompt(html, auth.sessionWindow(session), "/login", ""));
+        }
       }
+      const workspaceSession = /^\/api\/(?:workspace$|drafts(?:\/|$)|saved(?:\/|$))/.test(path)
+        ? auth.requireSession(request)
+        : null;
+      const record = (action, details) => audit.record(workspaceSession.identity, action, details);
       if (method === "GET" && path === "/api/workspace")
         return sendJson(
           response,
           200,
           store.workspace(listingOptions(url.searchParams)),
         );
-      if (method === "POST" && path === "/api/drafts")
-        return sendJson(
-          response,
-          201,
-          store.createDraft(await readJson(request)),
-        );
+      if (method === "POST" && path === "/api/drafts") {
+        const draft = store.createDraft(await readJson(request));
+        record("draft_created", { draftId: draft.id });
+        return sendJson(response, 201, draft);
+      }
       let match = path.match(/^\/api\/drafts\/([^/]+)$/);
       if (match && method === "GET")
         return sendJson(response, 200, store.getDraft(decodePart(match[1])));
@@ -188,14 +260,14 @@ export function createApp({
         return sendJson(
           response,
           200,
-          store.updateDraft(decodePart(match[1]), await readJson(request)),
+          store.updateDraft(decodePart(match[1]), await readJson(request), record),
         );
       match = path.match(/^\/api\/drafts\/([^/]+)\/save$/);
       if (match && method === "POST")
         return sendJson(
           response,
           200,
-          store.saveDraft(decodePart(match[1]), await readJson(request)),
+          store.saveDraft(decodePart(match[1]), await readJson(request), record),
         );
       match = path.match(/^\/api\/saved\/([^/]+)$/);
       if (match && method === "GET")
@@ -203,7 +275,7 @@ export function createApp({
       match = path.match(/^\/api\/saved\/([^/]+)\/open$/);
       if (match && method === "POST") {
         await readJson(request);
-        return sendJson(response, 200, store.openSaved(decodePart(match[1])));
+        return sendJson(response, 200, store.openSaved(decodePart(match[1]), record));
       }
       throw new WorkspaceError(
         404,
@@ -229,8 +301,6 @@ export function createApp({
   };
 }
 
-export function createWorkspaceServer({ dataDir, distDir, store } = {}) {
-  return createServer(
-    createApp({ store: store || createWorkspaceStore({ dataDir }), distDir }),
-  );
+export function createWorkspaceServer(options) {
+  return createServer(createApp(options));
 }

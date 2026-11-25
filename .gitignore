@@ -5,3 +5,4 @@ playwright-report/
 .openai
 data/
 dist/
+/release/

@@ -1,6 +1,7 @@
 import {
   closeSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -14,7 +15,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const defaultDataDir = fileURLToPath(new URL("../data", import.meta.url));
+export const defaultDataDir = fileURLToPath(new URL("../data", import.meta.url));
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const maxCodeLength = 50000;
@@ -147,7 +148,7 @@ function listQuery(value = "") {
   return value.trim().toLowerCase();
 }
 
-function atomicWrite(path, content) {
+export function atomicWrite(path, content, { replace = true } = {}) {
   const temporary = join(dirname(path), `.workspace-${randomUUID()}.tmp`);
   let descriptor;
   try {
@@ -156,7 +157,8 @@ function atomicWrite(path, content) {
     fsyncSync(descriptor);
     closeSync(descriptor);
     descriptor = undefined;
-    renameSync(temporary, path);
+    if (replace) renameSync(temporary, path);
+    else linkSync(temporary, path);
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
     try {
@@ -321,7 +323,7 @@ export function createWorkspaceStore({
     }
   }
 
-  function saveDraft(id, options = {}) {
+  function saveDraft(id, options = {}, record) {
     validateObject(options);
     if (options.saveAs !== undefined && typeof options.saveAs !== "boolean")
       invalid("INVALID_SAVE_OPTIONS", "Save As must be a boolean.");
@@ -360,6 +362,8 @@ export function createWorkspaceStore({
     atomicWrite(join(savedPath, name), draft.code);
     const saved = getSaved(name);
     removeDraft(draft.id);
+    if (!overwrite || saved.hash !== draft.sourceHash)
+      record?.(overwrite ? "file_updated" : "file_created", { draftId: draft.id, fileName: saved.name });
     return saved;
   }
 
@@ -411,18 +415,21 @@ export function createWorkspaceStore({
     },
     createDraft,
     getDraft,
-    updateDraft(id, input) {
+    updateDraft(id, input, record) {
       validateObject(input);
       const draft = getDraft(id);
-      return writeDraft({
+      const updated = writeDraft({
         ...draft,
         code: validateCode(input.code),
         title: normalizeTitle(input.title),
         updatedAt: new Date().toISOString(),
       });
+      if (updated.code !== draft.code || updated.title !== draft.title)
+        record?.("draft_updated", { draftId: updated.id, fileName: updated.sourceName ?? undefined });
+      return updated;
     },
     getSaved,
-    openSaved(name) {
+    openSaved(name, record) {
       const saved = getSaved(name);
       const existing = allDrafts().find(
         (draft) =>
@@ -430,7 +437,7 @@ export function createWorkspaceStore({
           nameKey(draft.sourceName) === nameKey(saved.name),
       );
       if (existing) return getDraft(existing.id);
-      return writeDraft({
+      const draft = writeDraft({
         id: randomUUID(),
         title: saved.title.slice(0, 80),
         code: saved.code,
@@ -438,6 +445,8 @@ export function createWorkspaceStore({
         sourceHash: saved.hash,
         updatedAt: new Date().toISOString(),
       });
+      record?.("draft_created", { draftId: draft.id, fileName: saved.name });
+      return draft;
     },
     saveDraft,
   };

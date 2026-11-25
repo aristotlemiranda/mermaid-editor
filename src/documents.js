@@ -53,6 +53,7 @@ export function setupDocuments({
   let listing = { drafts: [], saved: [] };
   let available = false;
   let busy = false;
+  let allowUnload = false;
   let loading = false;
   let dirty = false;
   let revision = 0;
@@ -612,7 +613,7 @@ export function setupDocuments({
   }
 
   window.addEventListener("beforeunload", (event) => {
-    if (!dirty) return;
+    if (!dirty || allowUnload) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -661,5 +662,11 @@ export function setupDocuments({
     });
   }
 
-  return { changed };
+  return {
+    changed,
+    flush: () => runLocked(() => persistCurrent()),
+    allowUnload: () => {
+      allowUnload = true;
+    },
+  };
 }

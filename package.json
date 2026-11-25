@@ -8,7 +8,8 @@
     "start": "node server.mjs",
     "dev": "vite --host 127.0.0.1",
     "build": "node scripts/generate-manual.mjs && node scripts/generate-notices.mjs && vite build",
-    "test": "node --test tests/workspace-store.test.js tests/server.test.js && playwright test"
+    "build:bundle": "node scripts/build-bundle.mjs",
+    "test": "node --test tests/workspace-store.test.js tests/server.test.js tests/build-bundle.test.js && playwright test"
   },
   "dependencies": {
     "@codemirror/commands": "^6.8.1",
@@ -19,10 +20,13 @@
     "codemirror": "6.0.2",
     "jspdf": "4.2.1",
     "marked": "16.4.2",
-    "mermaid": "12.3.0"
+    "mermaid": "12.3.0",
+    "otpauth": "9.6.0",
+    "qrcode": "1.5.4"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.0",
+    "jsqr": "1.4.0",
     "vite": "^7.3.1",
     "vite-plugin-singlefile": "2.3.4"
   }

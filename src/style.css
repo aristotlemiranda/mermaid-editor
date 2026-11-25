@@ -82,24 +82,25 @@ input:focus-visible {
   font-size: 23px;
   font-weight: 740;
   letter-spacing: -1px;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 .brand-mark {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: var(--purple);
-  color: var(--page-on-accent, white);
-  display: grid;
-  place-items: center;
-  box-shadow: 0 3px 5px #7050d51a;
-}
-.brand-mark svg {
-  width: 29px;
-  height: 29px;
+  width: 48px;
+  height: 48px;
+  display: block;
+  flex-shrink: 0;
 }
 .brand-light {
   font-weight: 400;
   color: var(--page-muted, #77717f);
+}
+.brand-light strong {
+  font-weight: 800;
+  color: var(--page-text, #292434);
+}
+.brand-light .brand-digit {
+  color: var(--page-accent, #7050d5);
 }
 .offline-label {
   font-size: 10px;
@@ -117,21 +118,17 @@ input:focus-visible {
   display: flex;
   gap: 24px;
   align-items: center;
+  min-width: 0;
 }
-.header-divider {
-  height: 23px;
-  width: 1px;
-  background: var(--border);
-}
-.private-note {
-  display: flex;
-  gap: 8px;
-  color: var(--page-muted, #7c7b87);
-  font-size: 13px;
-}
-.private-note .icon {
-  width: 16px;
-  height: 16px;
+.workspace-username {
+  min-width: 0;
+  max-width: min(28vw, 18rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--page-text, #292434);
+  font-size: 14px;
+  font-weight: 600;
 }
 .button {
   display: inline-flex;
@@ -737,18 +734,18 @@ select {
 }
 .render-button {
   font-size: 12px;
-  color: #e0d9f3;
-  background: #343047;
-  border: 1px solid #4a405e;
+  color: var(--page-editor-text, #e0d9f3);
+  background: var(--page-editor-raised, #343047);
+  border: 1px solid var(--page-editor-border, #4a405e);
   padding: 6px 10px;
 }
 .render-button:hover {
-  background: #45375d;
+  background: var(--page-selection, #45375d);
 }
 .render-button .icon {
   width: 13px;
   height: 13px;
-  fill: #cdc3e8;
+  fill: var(--page-editor-text, #cdc3e8);
   stroke-width: 1;
 }
 .keyboard-hint {
@@ -1508,9 +1505,6 @@ dialog::backdrop {
   .header-actions {
     gap: 16px;
   }
-  .private-note {
-    font-size: 12px;
-  }
   .draft-tag {
     display: none;
   }
@@ -1524,19 +1518,12 @@ dialog::backdrop {
     font-size: 21px;
   }
   .brand-mark {
-    width: 33px;
-    height: 33px;
-  }
-  .brand-mark svg {
-    width: 25px;
+    width: 38px;
+    height: 38px;
   }
   .offline-label {
     font-size: 8px;
     margin-left: 6px;
-  }
-  .header-divider,
-  .private-note {
-    display: none;
   }
   .header-actions .button span {
     display: none;
@@ -1684,5 +1671,27 @@ dialog::backdrop {
   }
   .guide-grid {
     gap: 13px;
+  }
+}
+
+@media (max-width: 480px) {
+  .app-header.signed-in {
+    padding-inline: 3%;
+  }
+  .brand {
+    gap: 7px;
+    font-size: clamp(15px, 4vw, 18px);
+  }
+  .offline-label {
+    display: none;
+  }
+  .signed-in .header-actions {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 380px) {
+  .brand-light {
+    display: block;
   }
 }

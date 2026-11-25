@@ -1,6 +1,6 @@
 # Mermaid Syntax Reference
 
-An offline reference for the Mermaid **12.3.0** engine bundled with Mermaid Studio. It explains the diagram languages themselves: declarations, keywords, shapes, connections, attributes, configuration, and complete examples. Every chapter contains the syntax locally; following a website is unnecessary. Source links are optional author references and are never fetched by the application.
+An offline reference for the Mermaid **12.3.0** engine bundled with Mermaid Code2Graph. It explains the diagram languages themselves: declarations, keywords, shapes, connections, attributes, configuration, and complete examples. Every chapter contains the syntax locally; following a website is unnecessary. Source links are optional author references and are never fetched by the application.
 
 The six items in the editor's starter selector are examples, not the complete list of supported languages. The editor accepts the other diagram headers documented here as well. Experimental `-beta` headers are version-sensitive; use the exact spelling shown for this bundled engine.
 

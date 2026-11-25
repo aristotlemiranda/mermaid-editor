@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./service-fixture.js";
 
 test("local service renders typed code and exports the preview", async ({
   page,
