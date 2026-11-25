@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import { tmpdir } from "node:os";
+import { request as secureRequest } from "node:https";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { TOTP } from "otpauth";
 import { createServer as createViteServer } from "vite";
 import { createWorkspaceServer } from "../server/app.js";
 import { createAuditStore } from "../server/audit-store.js";
+import { createLocalCertificateAuthority } from "../server/tls.js";
 
-async function fixture(t, { now, authenticate = true, initialUsers, sessionHours } = {}) {
+async function fixture(t, { now, authenticate = true, initialUsers, sessionHours, networkAccess = false, tls } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mermaid-server-"));
   const distDir = join(root, "dist");
   mkdirSync(distDir);
@@ -30,15 +33,15 @@ async function fixture(t, { now, authenticate = true, initialUsers, sessionHours
       sessionHours, graceMinutes: 30,
     }));
   }
-  const server = createWorkspaceServer({ dataDir, distDir, now });
-  server.listen(0, "127.0.0.1");
+  const server = createWorkspaceServer({ dataDir, distDir, now, networkAccess, tls });
+  server.listen(0, networkAccess ? "0.0.0.0" : "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
     if (server.listening) await new Promise((resolve) => server.close(resolve));
     rmSync(root, { recursive: true, force: true });
   });
   const port = server.address().port;
-  const url = `http://127.0.0.1:${port}`;
+  const url = `${tls ? "https" : "http"}://127.0.0.1:${port}`;
   const cookie = authenticate ? await bootstrapAdmin(url) : undefined;
   return { root, server, port, url, cookie, distDir,
     json: (url, options = {}) => json(url, {
@@ -141,23 +144,25 @@ test("workspace API returns bounded filtered pages and rejects invalid page valu
   }
 });
 
-function rawRequest(port, path, headers = {}) {
+function rawRequest(port, path, headers = {}, { ca, body: requestBody } = {}) {
   return new Promise((resolve, reject) => {
-    const req = request(
-      { hostname: "127.0.0.1", port, path, headers },
+    const send = ca ? secureRequest : request;
+    const req = send(
+      { hostname: "127.0.0.1", port, path, headers, ca, method: requestBody === undefined ? "GET" : "POST" },
       (response) => {
         let body = "";
         response.setEncoding("utf8");
         response.on("data", (chunk) => {
           body += chunk;
         });
-        response.on("end", () =>
-          resolve({ status: response.statusCode, body: JSON.parse(body) }),
-        );
+        const fingerprint = response.socket.getPeerCertificate?.().fingerprint256;
+        response.on("end", () => resolve({
+          status: response.statusCode, headers: response.headers, body: JSON.parse(body), fingerprint,
+        }));
       },
     );
     req.on("error", reject);
-    req.end();
+    req.end(requestBody);
   });
 }
 
@@ -287,7 +292,9 @@ test("audit records successful admin, session, and file activity without private
   assert.equal((await fetch(auditUrl, { redirect: "manual" })).headers.get("location"), "/admin/login");
   assert.equal((await fetch(auditUrl, { headers })).status, 403);
   const adminPage = await fetch(`${url}/admin`, { headers: { Cookie: cookie } });
-  assert.match(await adminPage.text(), /href="\/admin\/audit"[^>]*>Audit logs<\/a>/);
+  const auditLink = (await adminPage.text()).match(/<a\b[^>]*href="\/admin\/audit"[^>]*>(.*?)<\/a>/s);
+  assert.ok(auditLink, "The Admin Console links to Audit logs");
+  assert.match(auditLink[1], /<svg\b[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>Audit logs<\/span>/s);
   const screen = await fetch(auditUrl, { headers: { Cookie: cookie } });
   assert.equal(screen.status, 200);
   assert.equal(screen.headers.get("cache-control"), "no-store");
@@ -465,6 +472,74 @@ test("Host and Origin validation reject untrusted sites before any mutations", a
     ).response.status,
     201,
   );
+});
+
+test("network access accepts the connected IPv4 address and still validates Host and Origin", async (t) => {
+  const networkAddress = Object.values(networkInterfaces()).flat().find(
+    ({ family, internal }) => family === "IPv4" && !internal,
+  )?.address;
+  if (!networkAddress) return t.skip("No non-loopback IPv4 interface available");
+
+  const { port } = await fixture(t, { authenticate: false, networkAccess: true });
+  const url = `http://${networkAddress}:${port}`;
+  assert.equal((await fetch(`${url}/login`)).status, 200);
+  assert.equal((await fetch(`http://localhost:${port}/login`)).status, 200);
+
+  const wrongInterface = await rawRequest(port, "/login", {
+    Host: `${networkAddress}:${port}`,
+  });
+  assert.equal(wrongInterface.status, 400);
+  assert.equal(wrongInterface.body.code, "INVALID_HOST");
+
+  const login = (origin) => json(`${url}/api/auth/admin-login`, {
+    method: "POST",
+    headers: { Origin: origin },
+    body: { username: "admin", password: "admin" },
+  });
+  const wrongOrigin = await login(`http://127.0.0.1:${port}`);
+  assert.equal(wrongOrigin.response.status, 400);
+  assert.equal(wrongOrigin.body.code, "INVALID_ORIGIN");
+  assert.equal((await login(url)).response.status, 200);
+});
+
+test("HTTPS renews IP certificates under the same authority and secures sign-in", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "mermaid-test-tls-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const openssl = spawnSync("openssl", ["version"], { stdio: "ignore" });
+  if (openssl.error?.code === "ENOENT") return t.skip("OpenSSL is required to generate certificates");
+  const first = createLocalCertificateAuthority(directory);
+  const previous = first.issue(["192.0.2.10"]);
+  const reloaded = createLocalCertificateAuthority(directory);
+  assert.deepEqual(reloaded.certificate, first.certificate);
+
+  const tls = reloaded.issue(["192.0.2.20"]);
+  const root = new X509Certificate(first.certificate);
+  const current = new X509Certificate(tls.cert);
+  assert.equal(new X509Certificate(previous.cert).checkIP("192.0.2.10"), "192.0.2.10");
+  assert.equal(current.checkIP("192.0.2.20"), "192.0.2.20");
+  assert.equal(current.checkIP("192.0.2.10"), undefined);
+  assert.ok(current.verify(root.publicKey));
+
+  const { port, server, url } = await fixture(t, { authenticate: false, tls: previous });
+  server.setSecureContext(tls);
+  const post = (path, origin, body, headers = {}) => rawRequest(port, path, {
+    Origin: origin,
+    "Content-Type": "application/json",
+    ...headers,
+  }, { ca: first.certificate, body: JSON.stringify(body) });
+  const credentials = { username: "admin", password: "admin" };
+  const wrongOrigin = await post("/api/auth/admin-login", `http://127.0.0.1:${port}`, credentials);
+  assert.equal(wrongOrigin.status, 400);
+  assert.equal(wrongOrigin.body.code, "INVALID_ORIGIN");
+
+  const login = await post("/api/auth/admin-login", url, credentials);
+  assert.equal(login.status, 200);
+  assert.equal(login.fingerprint, current.fingerprint256);
+  const [cookie] = login.headers["set-cookie"];
+  assert.match(cookie, /; Secure\b/);
+  const logout = await post("/api/auth/logout", url, {}, { Cookie: cookie.split(";")[0] });
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers["set-cookie"][0], /; Secure; Max-Age=0$/);
 });
 
 test("JSON body boundaries return safe validation errors", async (t) => {
@@ -872,8 +947,9 @@ test("theme updates persist only for the signed-in account and preserve its cred
     preferences: { pageTheme: "ocean", previewTheme: "dark" },
   });
   assert.equal(users[1].preferences, undefined);
-  const admin = await adminJson(path, { method: "PATCH", body: { pageTheme: "sand" } });
-  assert.deepEqual(admin.body, { pageTheme: "sand", previewTheme: "studio" });
+  const admin = await adminJson(path, { method: "PATCH", body: { pageTheme: "darcula" } });
+  assert.equal(admin.response.status, 200);
+  assert.deepEqual(admin.body, { pageTheme: "darcula", previewTheme: "studio" });
   const settings = JSON.parse(readFileSync(join(root, "data", "admin.json")));
   assert.deepEqual(settings.preferences, admin.body);
 });

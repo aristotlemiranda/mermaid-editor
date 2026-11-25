@@ -24,6 +24,10 @@ input,
 select {
   font: inherit;
 }
+input,
+select {
+  accent-color: var(--purple);
+}
 button,
 select,
 input[type="checkbox"],
@@ -120,16 +124,6 @@ input:focus-visible {
   align-items: center;
   min-width: 0;
 }
-.workspace-username {
-  min-width: 0;
-  max-width: min(28vw, 18rem);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--page-text, #292434);
-  font-size: 14px;
-  font-weight: 600;
-}
 .button {
   display: inline-flex;
   align-items: center;
@@ -166,7 +160,7 @@ input:focus-visible {
 main {
   height: calc(100vh - 56px);
   height: calc(100dvh - 56px);
-  padding: 8px 2%;
+  padding: 8px 0;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -980,6 +974,11 @@ select {
 .dark-canvas.dotted {
   background-image: radial-gradient(#756986 1.25px, transparent 1.25px);
 }
+dialog,
+.filename-field input,
+#manual-search {
+  background-color: var(--page-surface, #fff);
+}
 dialog {
   border: 1px solid var(--page-border, #e4deeb);
   border-radius: 16px;
@@ -1528,6 +1527,9 @@ dialog::backdrop {
   .header-actions .button span {
     display: none;
   }
+  .app-header:not(.signed-in) .profile-name {
+    display: none;
+  }
   .header-actions .icon {
     height: 21px;
     width: 21px;
@@ -1535,7 +1537,7 @@ dialog::backdrop {
   main {
     height: calc(100vh - 56px);
     height: calc(100dvh - 56px);
-    padding: 10px 3%;
+    padding: 10px 0;
   }
   .eyebrow {
     font-size: 9px;
@@ -1553,6 +1555,8 @@ dialog::backdrop {
   }
   .document-actions {
     gap: 5px;
+    width: 100%;
+    justify-content: flex-end;
   }
   .workspace-body {
     grid-template-columns: 36px minmax(0, 1fr);
@@ -1587,11 +1591,13 @@ dialog::backdrop {
   }
   .document-title {
     gap: 6px;
-    flex: 1 0 100%;
+    flex: 1;
+    min-width: 120px;
   }
   .document-title input {
     font-size: 12px;
-    width: 100%;
+    flex: 1;
+    width: 0;
     min-width: 0;
   }
   .document-title > .icon {

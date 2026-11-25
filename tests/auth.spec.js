@@ -35,6 +35,15 @@ async function readEnrollment(page, username) {
   return totp;
 }
 
+async function signOutFromProfile(page) {
+  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "User Profile", exact: true }).click();
+  const profile = page.getByRole("region", { name: "User Profile", exact: true });
+  const signOut = profile.getByRole("button", { name: "Sign out", exact: true });
+  await expect(signOut.locator("svg")).toBeVisible();
+  await signOut.click();
+}
+
 test("admin manages a user and switches their own account to authenticator sign-in", async ({ page }) => {
   const dataDir = mkdtempSync(join(tmpdir(), "mermaid-auth-tests-"));
   let timestamp = 1700000000000;
@@ -62,7 +71,7 @@ test("admin manages a user and switches their own account to authenticator sign-
     const adminConsoleHeading = page.getByRole("heading", { name: "Admin Console" });
     await expect(adminConsoleHeading).toBeVisible();
     await expect(page).toHaveTitle("Admin Console · Mermaid Code2Graph");
-    await expect(page.getByText("Hello, admin!", { exact: true })).toBeVisible();
+    await expect(page.locator("header").getByText("Hello, admin!", { exact: true })).toBeVisible();
     const openEditor = page.getByRole("link", { name: "Open Editor", exact: true });
     await expect(openEditor.locator("svg")).toBeVisible();
 
@@ -88,7 +97,7 @@ test("admin manages a user and switches their own account to authenticator sign-
     await page.getByLabel("Authenticator code").fill(admin.generate({ timestamp }));
     await page.getByRole("button", { name: "Confirm setup" }).click();
     await expect(page.getByText("Authenticator enabled.")).toBeVisible();
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await signOutFromProfile(page);
     await expect(page).toHaveURL(`${url}/login`);
 
     await page.getByLabel("Username").fill("alice");
@@ -108,7 +117,7 @@ test("admin manages a user and switches their own account to authenticator sign-
     rmSync(join(dataDir, "drafts"), { recursive: true });
     writeFileSync(join(dataDir, "drafts"), "unavailable");
     await page.locator(".cm-content").fill(unsavedCode);
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await signOutFromProfile(page);
     await expect(page).toHaveURL(`${url}/login`);
     expect((await page.request.get(`${url}/api/workspace`)).status()).toBe(401);
     expect(await page.evaluate(() => JSON.parse(
@@ -137,9 +146,12 @@ test("admin manages a user and switches their own account to authenticator sign-
     await page.reload();
     await expect(page.getByText("No users yet.")).toBeVisible();
 
-    await page.getByRole("link", { name: "Audit logs" }).click();
+    const auditLogs = page.getByRole("link", { name: "Audit logs", exact: true });
+    await expect(auditLogs.locator("svg")).toBeVisible();
+    await auditLogs.click();
     await expect(adminConsoleLink.locator("svg")).toBeVisible();
     await expect(page).toHaveURL(`${url}/admin/audit`);
+    await expect(page.locator("header").getByText("Hello, admin!", { exact: true })).toBeVisible();
     const audit = page.getByRole("table", { name: "Audit activity" });
     await expect(audit.getByRole("row").nth(1)).toContainText('Admin deleted user "alice"');
     await expect(audit.getByRole("cell", { name: 'Admin created user "alice"' })).toBeVisible();
@@ -154,7 +166,7 @@ test("admin manages a user and switches their own account to authenticator sign-
     await expect(audit.getByRole("cell", { name: "2023-11-14 23:30:00" })).toBeVisible();
     await expect(audit.getByRole("cell", { name: 'Admin deleted user "alice"' })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await signOutFromProfile(page);
     await expect(page).toHaveURL(`${url}/login`);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -180,24 +192,59 @@ test("theme choices follow the signed-in user in the same browser", async ({ pag
     expect((await request("/api/auth/admin-login", { username: "admin", password: "admin" })).ok()).toBe(true);
     const alice = await (await request("/api/admin/users", { username: "alice" })).json();
     const bob = await (await request("/api/admin/users", { username: "bob" })).json();
-    const pageTheme = page.getByRole("combobox", { name: "Page theme", exact: true });
+    const profile = page.getByRole("region", { name: "User Profile", exact: true });
+    const pageTheme = profile.getByRole("combobox", { name: "Page theme", exact: true });
     const previewTheme = page.getByRole("combobox", { name: "Diagram theme", exact: true });
+    const toggleProfile = () => page.getByRole("button", { name: "User Profile", exact: true }).click();
+    const selectPageTheme = async (value) => {
+      await toggleProfile();
+      await pageTheme.selectOption(value);
+      await toggleProfile();
+    };
     const checkThemes = async (pageValue, previewValue) => {
+      await toggleProfile();
       await expect(pageTheme).toHaveValue(pageValue);
+      await toggleProfile();
       await expect(previewTheme).toHaveValue(previewValue);
       await expect(page.locator("html")).toHaveAttribute("data-page-theme", pageValue);
     };
 
+    await page.goto(url);
+    await selectPageTheme("darcula");
+    const editorSurface = await page.locator(".app-header").evaluate(
+      (header) => getComputedStyle(header).backgroundColor,
+    );
+    await page.getByRole("link", { name: "Admin Console", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-page-theme", "darcula");
+    await expect(page.locator("main .panel").first()).toHaveCSS("background-color", editorSurface);
+    await toggleProfile();
+    await expect(pageTheme).toHaveValue("darcula");
+    await expect(pageTheme.locator("option")).toHaveText([
+      "Studio", "Ocean", "Forest", "Sand", "Midnight", "Darcula",
+    ]);
+    await pageTheme.selectOption("forest");
+    await expect(page.locator("html")).toHaveAttribute("data-page-theme", "forest");
+    await toggleProfile();
+    await page.getByRole("link", { name: "Audit logs", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-page-theme", "forest");
+    await toggleProfile();
+    await expect(pageTheme).toHaveValue("forest");
+    await pageTheme.selectOption("midnight");
+    await expect(page.locator("html")).toHaveAttribute("data-page-theme", "midnight");
+    await toggleProfile();
+    await page.getByRole("link", { name: "Open Editor", exact: true }).click();
+    await checkThemes("midnight", "studio");
+
     await login("alice", alice.secret);
     await checkThemes("studio", "studio");
-    await pageTheme.selectOption("ocean");
+    await selectPageTheme("ocean");
     await previewTheme.selectOption("dark");
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await signOutFromProfile(page);
     await expect(page).toHaveURL(`${url}/login`);
     await login("bob", bob.secret);
     await checkThemes("studio", "studio");
-    await pageTheme.selectOption("sand");
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await selectPageTheme("sand");
+    await signOutFromProfile(page);
     await expect(page).toHaveURL(`${url}/login`);
     timestamp += 30000;
     await login("alice", alice.secret);

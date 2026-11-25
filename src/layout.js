@@ -1,7 +1,6 @@
 export function setupLayout() {
   const workspace = document.querySelector(".workspace-body");
   const sidebar = document.getElementById("file-browser");
-  const toggle = document.getElementById("file-panel-toggle");
   const railToggle = document.getElementById("file-rail-toggle");
   const collapseButton = document.getElementById("file-collapse");
   const split = document.querySelector(".split-workspace");
@@ -46,10 +45,8 @@ export function setupLayout() {
   function applySidebar() {
     sidebar.hidden = collapsed;
     workspace.classList.toggle("files-collapsed", collapsed);
-    for (const button of [toggle, railToggle]) {
-      button.setAttribute("aria-expanded", String(!collapsed));
-      button.title = collapsed ? "Show file folders" : "Hide file folders";
-    }
+    railToggle.setAttribute("aria-expanded", String(!collapsed));
+    railToggle.title = collapsed ? "Show file folders" : "Hide file folders";
     applyWidth();
   }
 
@@ -65,7 +62,6 @@ export function setupLayout() {
     applySidebar();
     remember();
   }
-  toggle.addEventListener("click", toggleSidebar);
   railToggle.addEventListener("click", toggleSidebar);
   collapseButton.addEventListener("click", () => {
     collapsed = true;

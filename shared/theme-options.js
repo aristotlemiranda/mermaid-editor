@@ -1,5 +1,5 @@
 export const themeOptions = {
-  pageTheme: ["studio", "ocean", "forest", "sand", "midnight"],
+  pageTheme: ["studio", "ocean", "forest", "sand", "midnight", "darcula"],
   previewTheme: ["studio", "default", "forest", "dark"],
 };
 

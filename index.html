@@ -67,6 +67,13 @@
         <symbol id="i-shield" viewBox="0 0 24 24">
           <path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Zm-4 9 3 3 5-6" />
         </symbol>
+        <symbol id="i-user" viewBox="0 0 24 24">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
+        </symbol>
+        <symbol id="i-sign-out" viewBox="0 0 24 24">
+          <path d="M10 17l5-5-5-5m5 5H3m11-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5" />
+        </symbol>
       </defs>
     </svg>
     <header class="app-header">
@@ -91,13 +98,31 @@
           aria-label="Admin Console" title="Admin Console" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg><span>Admin Console</span>
         </a>
-        <span id="workspace-username" class="workspace-username" hidden></span>
-        <button id="workspace-sign-out" class="button quiet" type="button"
-          aria-label="Sign out" title="Sign out" hidden>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M10 17l5-5-5-5m5 5H3m11-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5" />
-          </svg><span>Sign out</span>
-        </button>
+        <div class="header-profile">
+          <button id="profile-button" class="profile-toggle" type="button"
+            aria-label="User Profile" aria-expanded="false" aria-controls="profile-pane" title="User Profile">
+            <svg class="profile-icon" aria-hidden="true"><use href="#i-user" /></svg>
+            <span id="workspace-username" class="profile-name">User Profile</span>
+          </button>
+          <section id="profile-pane" class="profile-pane" aria-labelledby="profile-title" hidden>
+            <h2 id="profile-title">User Profile</h2>
+            <label class="page-theme-control">
+              <span>Page theme</span>
+              <select id="page-theme">
+                <option value="studio">Studio</option>
+                <option value="ocean">Ocean</option>
+                <option value="forest">Forest</option>
+                <option value="sand">Sand</option>
+                <option value="midnight">Midnight</option>
+                <option value="darcula">Darcula</option>
+              </select>
+            </label>
+            <button id="workspace-sign-out" class="profile-sign-out" type="button" hidden>
+              <svg class="profile-icon" aria-hidden="true"><use href="#i-sign-out" /></svg>
+              <span>Sign out</span>
+            </button>
+          </section>
+        </div>
       </div>
     </header>
 
@@ -113,27 +138,7 @@
               maxlength="80"
             /><span class="draft-tag" id="save-status">Local draft</span>
           </div>
-          <label class="page-theme-control">
-            <span>Page theme</span>
-            <select id="page-theme" aria-label="Page theme">
-              <option value="studio">Studio</option>
-              <option value="ocean">Ocean</option>
-              <option value="forest">Forest</option>
-              <option value="sand">Sand</option>
-              <option value="midnight">Midnight</option>
-            </select>
-          </label>
           <div class="document-actions">
-            <button
-              type="button"
-              id="file-panel-toggle"
-              class="button secondary"
-              aria-label="Toggle file folders"
-              aria-controls="file-browser"
-              aria-expanded="true"
-            >
-              Files
-            </button>
             <button
               type="button"
               class="button secondary"

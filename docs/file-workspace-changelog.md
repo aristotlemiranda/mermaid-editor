@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Removed: The duplicate Files button beside Save and Save As. The folder icon on the left still opens and closes the file sidebar.
 - Added: File folders that collapse left into an IDE-style rail and reopen from its folder icon, with remembered visibility preferences.
 - Added: Compact sidebar lists with five entries per folder and Show more buttons that open a larger file picker.
 - Added: Offline filename and draft-title search, separate Drafts/Saved tabs, and 25-entry pages for browsing large folders.

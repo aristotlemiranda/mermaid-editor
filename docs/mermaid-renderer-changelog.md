@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: The main workspace now spans the full browser width on desktop and mobile.
 - Changed: The application is now Mermaid Code2Graph, with a larger mermaid icon inspired by graph nodes and a wordmark that emphasizes C, 2, and G.
 
 - Added: Five selectable themes for the overall app, with a remembered Page theme menu; see `page-themes-changelog.md`.
