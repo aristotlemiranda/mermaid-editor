@@ -50,7 +50,7 @@ function describeSettings({ sessionHours, graceMinutes }) {
 }
 
 function describeAction({
-  username, role, action, draftId, fileName, targetUsername, previousSettings, newSettings,
+  username, role, action, draftId, fileName, targetUsername, groupName, previousSettings, newSettings,
 }) {
   const actor = role === "admin" ? "Admin" : username;
   const draft = fileName ? `draft for "${fileName}"` : `draft "${draftId}"`;
@@ -59,10 +59,15 @@ function describeAction({
     case "logout": return `${actor} signed out`;
     case "draft_created": return `${actor} created ${draft}`;
     case "draft_updated": return `${actor} updated ${draft}`;
+    case "draft_deleted": return `${actor} deleted ${draft}`;
     case "file_created": return `${actor} created file "${fileName}"`;
     case "file_updated": return `${actor} updated file "${fileName}"`;
+    case "file_deleted": return `${actor} deleted file "${fileName}"`;
     case "user_created": return `${actor} created user "${targetUsername}"`;
     case "user_removed": return `${actor} deleted user "${targetUsername}"`;
+    case "group_created": return `${actor} created group "${groupName}"`;
+    case "group_updated": return `${actor} updated group "${groupName}"`;
+    case "group_deleted": return `${actor} deleted group "${groupName}"`;
     case "admin_authenticator_enabled": return `${actor} enabled their authenticator`;
     case "admin_authenticator_disabled": return `${actor} disabled their authenticator`;
     case "admin_authenticator_reset": return `${actor} reset their authenticator`;
@@ -83,7 +88,7 @@ export function createAuditStore(dataDir, now = Date.now) {
 
   return {
     record({ username, role }, action, {
-      draftId, fileName, targetUsername, previousSettings, newSettings,
+      draftId, fileName, targetUsername, groupName, previousSettings, newSettings,
     } = {}) {
       try {
         // The workspace operation has already completed when this is called.
@@ -93,7 +98,7 @@ export function createAuditStore(dataDir, now = Date.now) {
         const entries = readEntries(path);
         const event = {
           timestamp: new Date(instant).toISOString(), username, role, action,
-          draftId, fileName, targetUsername, previousSettings, newSettings,
+          draftId, fileName, targetUsername, groupName, previousSettings, newSettings,
         };
         entries.push({ ...event, description: describeAction(event) });
         atomicWrite(path, JSON.stringify(entries, null, 2) + "\n");

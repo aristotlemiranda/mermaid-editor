@@ -304,7 +304,7 @@ export function createWorkspaceStore({
     const moved = [];
     try {
       for (const path of [codePath, metadataPath]) {
-        const temporary = join(draftsPath, `.saved-${randomUUID()}.tmp`);
+        const temporary = join(draftsPath, `.workspace-${randomUUID()}.tmp`);
         renameSync(path, temporary);
         moved.push({ path, temporary });
       }
@@ -318,7 +318,7 @@ export function createWorkspaceStore({
       try {
         rmSync(temporary);
       } catch {
-        /* The committed saved file remains available. */
+        /* The removed draft is already out of the workspace listing. */
       }
     }
   }
@@ -415,6 +415,12 @@ export function createWorkspaceStore({
     },
     createDraft,
     getDraft,
+    deleteDraft(value, record) {
+      const { id, sourceName } = getDraftMetadata(value);
+      fileStat(draftFiles(id).codePath);
+      removeDraft(id);
+      record?.("draft_deleted", { draftId: id, fileName: sourceName ?? undefined });
+    },
     updateDraft(id, input, record) {
       validateObject(input);
       const draft = getDraft(id);
@@ -429,6 +435,11 @@ export function createWorkspaceStore({
       return updated;
     },
     getSaved,
+    deleteSaved(value, record) {
+      const { name } = getSavedSummary(value);
+      rmSync(join(savedPath, name));
+      record?.("file_deleted", { fileName: name });
+    },
     openSaved(name, record) {
       const saved = getSaved(name);
       const existing = allDrafts().find(

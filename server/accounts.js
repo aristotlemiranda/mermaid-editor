@@ -5,6 +5,7 @@ import { Secret, TOTP } from "otpauth";
 import { themeOptions, themePreferences } from "../shared/theme-options.js";
 import { productName } from "../shared/product.js";
 import { atomicWrite, WorkspaceError } from "./workspace-store.js";
+import { createGroups } from "./groups.js";
 
 const usernamePattern = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const secretPattern = /^[A-Z2-7]{32}$/;
@@ -150,6 +151,12 @@ export function createAccounts(dataDir) {
     return user;
   }
 
+  const groups = createGroups(data, (changes) => {
+    writeJsonFile(usersPath, { ...data, ...changes });
+    Object.assign(data, changes);
+  });
+  const permissions = (identity) => groups.permissions(identity, getAccount(identity));
+
   return {
     adminUsername: admin.username,
     adminEnrolled: () => admin.totpSecret !== null,
@@ -163,6 +170,8 @@ export function createAccounts(dataDir) {
     },
     listUsers: () => data.users.map(({ username }) => username).sort(),
     getUser,
+    groups,
+    permissions,
     sessionConfig: () => config,
     saveSessionConfig(changes) {
       const updated = sessionConfig(changes);
@@ -195,7 +204,7 @@ export function createAccounts(dataDir) {
       else updateUser(account, { preferences });
       return preferences;
     },
-    addUser(value) {
+    addUser(value, identity) {
       const username = normalizeUsername(value);
       if (!usernamePattern.test(username))
         throw new WorkspaceError(400, "INVALID_USERNAME",
@@ -203,6 +212,8 @@ export function createAccounts(dataDir) {
       if (names.has(username))
         throw new WorkspaceError(409, "USERNAME_EXISTS", "That username is already in use.");
       const user = { username, totpSecret: newSecret(), lastUsedTimeStep: null };
+      // A delegated creator receives the new account's setup key.
+      if (!groups.canAssignDefault(permissions(identity))) user.groupIds = [];
       const users = [...data.users, user];
       writeJsonFile(usersPath, { ...data, users });
       data.users = users;

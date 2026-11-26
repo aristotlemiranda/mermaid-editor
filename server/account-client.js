@@ -40,6 +40,185 @@ function action(button, eventName, task, error = pageError) {
   });
 }
 
+function setupGroups() {
+  const form = $("group-form");
+  if (!form) return;
+  const path = "/api/admin/groups";
+  const select = $("group-select");
+  const add = $("new-group");
+  const remove = $("delete-group");
+  const status = $("group-status");
+  const error = $("group-error");
+  const nameInput = form.elements.namedItem("name");
+  const membership = $("group-membership");
+  const panes = [
+    { pane: $("group-available-pane"), move: $("group-add-members"), isMember: false },
+    { pane: $("group-members-pane"), move: $("group-remove-members"), isMember: true },
+  ];
+  const selected = new Set();
+  let members = new Set();
+  let groups = [];
+  let users = [];
+  let draggedUser;
+  let statusTimer;
+
+  function updateArrows() {
+    for (const { move, isMember } of panes)
+      move.disabled = ![...selected].some((username) => members.has(username) === isMember);
+  }
+
+  function clearDrag() {
+    draggedUser = undefined;
+    for (const { pane } of panes) pane.classList.remove("drop-target");
+  }
+
+  function renderMembers() {
+    clearDrag();
+    for (const { pane, isMember } of panes) {
+      const rows = users.filter((username) => members.has(username) === isMember);
+      pane.querySelector("ul").replaceChildren(...rows.map((username) => {
+        const row = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.draggable = true;
+        button.textContent = username;
+        button.setAttribute("aria-pressed", String(selected.has(username)));
+        button.addEventListener("click", () => {
+          if (!selected.delete(username)) selected.add(username);
+          button.setAttribute("aria-pressed", String(selected.has(username)));
+          updateArrows();
+        });
+        button.addEventListener("dragstart", (event) => {
+          if (membership.disabled) {
+            event.preventDefault();
+            return;
+          }
+          draggedUser = username;
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", username);
+        });
+        button.addEventListener("dragend", clearDrag);
+        row.append(button);
+        return row;
+      }));
+      pane.querySelector("p").hidden = rows.length > 0;
+    }
+    updateArrows();
+  }
+
+  function moveUsers(usernames, toMembers) {
+    for (const username of usernames) {
+      if (toMembers) members.add(username);
+      else members.delete(username);
+      selected.delete(username);
+    }
+    renderMembers();
+    const { pane } = panes.find(({ isMember }) => isMember === toMembers);
+    [...pane.querySelectorAll("button")]
+      .find((button) => button.textContent === usernames[0])?.focus();
+  }
+
+  for (const { pane, move, isMember } of panes) {
+    move.addEventListener("click", () => {
+      moveUsers([...selected].filter((username) => members.has(username) === isMember), !isMember);
+    });
+    pane.addEventListener("dragover", (event) => {
+      if (!draggedUser || members.has(draggedUser) === isMember) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      pane.classList.add("drop-target");
+    });
+    pane.addEventListener("dragleave", (event) => {
+      if (!pane.contains(event.relatedTarget)) pane.classList.remove("drop-target");
+    });
+    pane.addEventListener("drop", (event) => {
+      if (!draggedUser || members.has(draggedUser) === isMember) return;
+      event.preventDefault();
+      moveUsers([draggedUser], isMember);
+    });
+  }
+
+  function edit(group) {
+    select.value = group?.id ?? "";
+    nameInput.value = group?.name ?? "";
+    nameInput.readOnly = group?.id === "default";
+    remove.hidden = !group || group.id === "default";
+    for (const checkbox of form.querySelectorAll('[name="permission"]'))
+      checkbox.checked = group?.permissions.includes(checkbox.value) ?? false;
+    members = new Set(group?.members);
+    selected.clear();
+    renderMembers();
+    form.hidden = false;
+    hideStatus();
+    showError(error);
+  }
+
+  async function load(preferred = select.value, { keepEdits = false } = {}) {
+    const listing = await request(path);
+    const previousUsers = users;
+    ({ groups, users } = listing);
+    if (keepEdits && !form.hidden) {
+      const savedGroup = groups.find(({ id }) => id === select.value);
+      for (const username of savedGroup?.members ?? []) {
+        if (!previousUsers.includes(username)) members.add(username);
+      }
+      const currentUsers = new Set(users);
+      for (const username of members) if (!currentUsers.has(username)) members.delete(username);
+      for (const username of selected) if (!currentUsers.has(username)) selected.delete(username);
+      renderMembers();
+      return;
+    }
+    select.replaceChildren(...groups.map(({ id, name }) => new Option(name, id)));
+    edit(groups.find(({ id }) => id === preferred) ?? groups[0]);
+    select.disabled = false;
+    add.disabled = false;
+  }
+
+  function hideStatus() {
+    clearTimeout(statusTimer);
+    status.hidden = true;
+  }
+
+  function showStatus(message) {
+    status.textContent = message;
+    status.hidden = false;
+    statusTimer = setTimeout(hideStatus, 3500);
+  }
+
+  select.addEventListener("change", () => edit(groups.find(({ id }) => id === select.value)));
+  add.addEventListener("click", () => {
+    edit();
+    nameInput.focus();
+  });
+  action(form, "submit", async () => {
+    hideStatus();
+    const data = new FormData(form);
+    const id = select.value;
+    const controls = [select, add, remove, nameInput, $("group-permissions"), membership];
+    for (const control of controls) control.disabled = true;
+    try {
+      const saved = await request(id ? `${path}/${id}` : path, {
+        name: data.get("name"),
+        permissions: data.getAll("permission"),
+        members: [...members],
+      }, id ? "PUT" : "POST");
+      await load(saved.id);
+      showStatus("Group saved.");
+    } finally {
+      for (const control of controls) control.disabled = false;
+    }
+  }, error);
+  action(remove, "click", async () => {
+    if (!window.confirm(`Delete group "${nameInput.value}" and remove its grants from members?`)) return;
+    hideStatus();
+    await request(`${path}/${select.value}`, undefined, "DELETE");
+    await load();
+    showStatus("Group deleted.");
+  }, error);
+  load().catch((failure) => showError(error, failure.message));
+  return () => load(select.value, { keepEdits: true });
+}
+
 let pendingTheme;
 const themeSelect = $("page-theme");
 if (themeSelect) {
@@ -67,6 +246,8 @@ if (loginForm) {
     location.replace(session.role === "admin" ? "/admin" : "/");
   });
 } else if ($("setup-dialog")) {
+  const { admin, remove: canRemove } = $("user-management").dataset;
+  const refreshGroups = setupGroups();
   const dialog = $("setup-dialog");
   const confirmForm = $("confirm-setup");
   const setupError = $("setup-error");
@@ -194,7 +375,8 @@ if (loginForm) {
       });
       const controls = document.createElement("div");
       controls.className = "user-actions";
-      controls.append(button, remove);
+      if (admin === "true") controls.append(button);
+      if (canRemove === "true") controls.append(remove);
       row.append(name, controls);
       return row;
     }));
@@ -221,6 +403,7 @@ if (loginForm) {
       const status = $("user-list-status");
       status.textContent = `${username} removed.${users.length ? "" : " No users yet."}`;
       status.hidden = false;
+      await refreshGroups?.();
     } finally {
       cancelRemove.disabled = false;
     }
@@ -230,11 +413,13 @@ if (loginForm) {
   const settings = $("session-settings");
   const settingsStatus = $("session-settings-status");
   const settingsPath = "/api/admin/session-config";
-  request(settingsPath).then(({ sessionHours, graceMinutes }) => {
-    settings.elements.sessionHours.value = sessionHours;
-    settings.elements.graceMinutes.value = graceMinutes;
-    $("save-session-settings").disabled = false;
-  }).catch((error) => showError(pageError, error.message));
+  if (admin === "true") {
+    request(settingsPath).then(({ sessionHours, graceMinutes }) => {
+      settings.elements.sessionHours.value = sessionHours;
+      settings.elements.graceMinutes.value = graceMinutes;
+      $("save-session-settings").disabled = false;
+    }).catch((error) => showError(pageError, error.message));
+  }
   action(settings, "submit", async () => {
     settingsStatus.hidden = true;
     await request(settingsPath, {
@@ -249,6 +434,7 @@ if (loginForm) {
     createUser.reset();
     openSetup(setup);
     await refreshUsers();
+    await refreshGroups?.();
   });
   action($("enable-totp"), "click", async () => {
     openSetup(await request("/api/admin/totp", {}), "enable");

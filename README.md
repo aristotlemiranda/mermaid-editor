@@ -61,6 +61,16 @@ To remove a user, select **Remove** beside their name and confirm. This deletes 
 
 The QR code and manual key grant access to the account. Share them privately with the intended user. Signed-in users share the Drafts and Saved folders. Each account has one active session. Signing in from a second browser ends the first browser's session. For TOTP sign-in, wait for a fresh code if the current one was already used.
 
+### User groups
+
+In **Admin Console → User groups**, select **New group** or choose an existing group. Check the permissions to grant, then select users and use **>>** to move them from **Available users** to **Group members**. Use **<<** to move members back. You can also drag individual users between the lists. Select **Save group** to apply changes.
+
+The available permissions control draft deletion, saved-file deletion, audit viewing, user creation, and user deletion.
+
+Users receive the combined permissions of their groups. **Default access** initially grants draft deletion to existing and new users. The administrator can edit its permissions and membership. A delegated creator can enroll a new account in **Default access** when they hold all of its permissions. Otherwise the new account starts without a group. Permission changes apply to subsequent requests for signed-in users. Reload the editor to refresh the available controls.
+
+Users with deletion permission see **Delete** beside the relevant files in the sidebar and file browser. Deleting a draft keeps its saved source. Deleting a saved file keeps any working draft, which can be saved under a new name.
+
 ### Session duration and renewal
 
 The defaults are 12 hours of access followed by a 30-minute grace period. The app asks **Are you still there?** when the access interval ends. During grace, workspace requests are paused. Select **Yes, keep me signed in** to renew using the same browser cookie. After grace, the app shows **Session expired** and asks you to sign in again. Signing out or stopping the service also ends the session.

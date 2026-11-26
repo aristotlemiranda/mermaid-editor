@@ -226,18 +226,27 @@ export function createApp({
           return sendPage(response, html, accountCsp);
         }
         if (path === "/admin" || path === "/admin/audit") {
-          if (!auth.getSession(request)) return redirect(response, "/admin/login");
-          const session = auth.requireSession(request, true);
+          const session = auth.getSession(request);
+          if (!session) {
+            const renewable = auth.getSession(request, { allowRenewal: true });
+            return redirect(response, renewable?.identity.role === "user" ? "/login" : "/admin/login");
+          }
           const { username } = session.identity;
           const { pageTheme } = auth.preferences(session.identity);
-          const page = path === "/admin/audit"
+          const permissions = auth.permissions(session.identity);
+          const isAdmin = session.identity.role === "admin";
+          const canManageUsers = permissions.includes("addUser") || permissions.includes("deleteUser");
+          const isAudit = path === "/admin/audit";
+          if (isAudit) auth.requirePermission(request, "viewAudit");
+          else if (!canManageUsers) auth.requireSession(request, true);
+          const page = isAudit
             ? auditPage(audit.page({
               date: url.searchParams.get("date") ?? undefined,
               offset: url.searchParams.get("offset") ?? undefined,
-            }), { username, pageTheme })
-            : adminPage(auth.adminEnrolled(), username, pageTheme);
+            }), { username, pageTheme, canManageUsers })
+            : adminPage(auth.adminEnrolled(), username, pageTheme, { isAdmin, permissions });
           return sendPage(response, withSessionPrompt(
-            page, auth.sessionWindow(session), "/admin/login", "",
+            page, auth.sessionWindow(session), isAdmin ? "/admin/login" : "/login", "",
           ), accountCsp);
         }
         if (path === "/" || path === "/index.html") {
@@ -259,7 +268,10 @@ export function createApp({
         return sendJson(
           response,
           200,
-          store.workspace(listingOptions(url.searchParams)),
+          {
+            ...store.workspace(listingOptions(url.searchParams)),
+            permissions: auth.permissions(workspaceSession.identity),
+          },
         );
       if (method === "POST" && path === "/api/drafts") {
         const draft = store.createDraft(await readJson(request));
@@ -275,6 +287,11 @@ export function createApp({
           200,
           store.updateDraft(decodePart(match[1]), await readJson(request), record),
         );
+      if (match && method === "DELETE") {
+        auth.requirePermission(request, "deleteDraft");
+        store.deleteDraft(decodePart(match[1]), record);
+        return sendJson(response, 200, { ok: true });
+      }
       match = path.match(/^\/api\/drafts\/([^/]+)\/save$/);
       if (match && method === "POST")
         return sendJson(
@@ -285,6 +302,11 @@ export function createApp({
       match = path.match(/^\/api\/saved\/([^/]+)$/);
       if (match && method === "GET")
         return sendJson(response, 200, store.getSaved(decodePart(match[1])));
+      if (match && method === "DELETE") {
+        auth.requirePermission(request, "deleteSaved");
+        store.deleteSaved(decodePart(match[1]), record);
+        return sendJson(response, 200, { ok: true });
+      }
       match = path.match(/^\/api\/saved\/([^/]+)\/open$/);
       if (match && method === "POST") {
         await readJson(request);

@@ -78,6 +78,14 @@ test("clear shortcut empties the editor and preview and can be undone", async ({
   await openOffline(page);
   const original = await page.locator(".cm-content").innerText();
   await page.getByRole("button", { name: "Clear editor", exact: true }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Editor cleared." });
+  await expect(toast).toBeVisible();
+  expect((await toast.boundingBox()).y).toBeLessThan(48);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileToast = await toast.boundingBox();
+  expect(mobileToast.y).toBeLessThan(48);
+  expect(mobileToast.x).toBeGreaterThanOrEqual(0);
+  expect(mobileToast.x + mobileToast.width).toBeLessThanOrEqual(390);
   await expect(page.locator(".cm-content")).toHaveText("");
   await expect(page.locator("#diagram > svg")).toHaveCount(0);
   await expect(page.locator("#render-status")).toHaveText("Waiting for code");

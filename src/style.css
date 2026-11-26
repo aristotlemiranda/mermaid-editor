@@ -417,6 +417,15 @@ main {
   font-size: 11px;
   color: var(--page-muted, #ab9ab9);
 }
+.file-row {
+  display: flex;
+  align-items: center;
+}
+.file-delete.button {
+  flex: none;
+  padding: 6px 8px;
+  font-size: 12px;
+}
 .file-list > p,
 .file-empty {
   font-size: 12px;
@@ -1239,21 +1248,6 @@ dialog::backdrop {
   background: var(--page-soft, #f7f2fb);
   color: var(--page-accent, #8a64b1);
   font-size: 13px;
-}
-.toast {
-  position: fixed;
-  bottom: 25px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100% - 30px);
-  z-index: 50;
-  background: var(--page-editor-raised, #30273f);
-  color: var(--page-editor-text, #f3eefa);
-  border: 1px solid var(--page-editor-border, #554661);
-  border-radius: 8px;
-  padding: 12px 20px;
-  font-size: 13px;
-  box-shadow: 0 5px 25px #22132928;
 }
 .license-notes {
   margin-top: 20px;

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added: Users with draft deletion permission can delete shared drafts from the sidebar or file browser after confirming. The action removes the draft source and metadata, keeps any original saved file, and records the deletion in Audit logs.
+- Added: Users with saved-file deletion permission can delete a saved copy after confirming. Existing drafts remain available and can be saved under a new name.
+- Fixed: If someone deletes an open shared draft, the editor can autosave subsequent edits to a new draft.
 - Removed: The duplicate Files button beside Save and Save As. The folder icon on the left still opens and closes the file sidebar.
 - Added: File folders that collapse left into an IDE-style rail and reopen from its folder icon, with remembered visibility preferences.
 - Added: Compact sidebar lists with five entries per folder and Show more buttons that open a larger file picker.

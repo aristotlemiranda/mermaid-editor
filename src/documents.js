@@ -82,7 +82,7 @@ export function setupDocuments({
     nameInput.disabled = busy;
     saveDialog.dataset.busy = String(busy);
     browseDialog.dataset.busy = String(busy);
-    for (const button of document.querySelectorAll(".file-entry")) {
+    for (const button of document.querySelectorAll(".file-entry, .file-delete")) {
       button.disabled =
         busy || !available || (listingPending && browseDialog.contains(button));
     }
@@ -198,9 +198,12 @@ export function setupDocuments({
   }
 
   function renderEntries(list, entries, key, query = "") {
+    const isDraft = key === "draft";
+    const { permissions = [] } = browseDialog.contains(list) ? listing : workspace;
+    const mayDelete = permissions.includes(isDraft ? "deleteDraft" : "deleteSaved");
     list.replaceChildren(
-      ...entries.map((entry) =>
-        key === "draft"
+      ...entries.map((entry) => {
+        const open = isDraft
           ? makeEntry(
               entry.title || UNTITLED,
               entry.sourceName ? `Copy of ${entry.sourceName}` : "New diagram",
@@ -212,8 +215,21 @@ export function setupDocuments({
               entry.name,
               active.kind === "saved" && active.name === entry.name,
               () => openSaved(entry.name),
-            ),
-      ),
+            );
+        if (!mayDelete) return open;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "button quiet file-delete";
+        remove.textContent = "Delete";
+        remove.setAttribute("aria-label", isDraft
+          ? `Delete draft ${entry.title || UNTITLED}`
+          : `Delete saved file ${entry.name}`);
+        remove.addEventListener("click", () => deleteFile(entry, isDraft));
+        const row = document.createElement("div");
+        row.className = "file-row";
+        row.append(open, remove);
+        return row;
+      }),
     );
     if (!entries.length) {
       const empty = document.createElement("p");
@@ -395,6 +411,10 @@ export function setupDocuments({
     renderLists();
   }
 
+  function createDraft({ code, title }) {
+    return request("/api/drafts", { method: "POST", body: { code, title } });
+  }
+
   async function persistCurrent({ force = false } = {}) {
     if (!dirty && (!force || active.kind === "draft")) return;
     if (!available) throw serviceError();
@@ -403,10 +423,7 @@ export function setupDocuments({
       const snapshot = { code: getCode(), title: getTitle(), revision };
       let persisted;
       if (active.kind === "new") {
-        persisted = await request("/api/drafts", {
-          method: "POST",
-          body: { code: snapshot.code, title: snapshot.title },
-        });
+        persisted = await createDraft(snapshot);
       } else if (active.kind === "saved") {
         const draft = await request(
           `/api/saved/${encodeURIComponent(active.name)}/open`,
@@ -423,13 +440,16 @@ export function setupDocuments({
                 body: { code: snapshot.code, title: snapshot.title },
               });
       } else {
-        persisted = await request(
-          `/api/drafts/${encodeURIComponent(active.id)}`,
-          {
+        try {
+          persisted = await request(`/api/drafts/${encodeURIComponent(active.id)}`, {
             method: "PUT",
             body: { code: snapshot.code, title: snapshot.title },
-          },
-        );
+          });
+        } catch (error) {
+          if (error.status !== 404) throw error;
+          // Another user may have deleted the shared draft while this editor was open.
+          persisted = await createDraft(snapshot);
+        }
       }
       active = { ...persisted, kind: "draft" };
       wrote = true;
@@ -495,6 +515,25 @@ export function setupDocuments({
     });
   }
 
+  function deleteFile(entry, isDraft) {
+    const name = isDraft ? entry.title || UNTITLED : entry.name;
+    const folder = isDraft ? "drafts" : "saved";
+    if (!window.confirm(`Delete "${name}" from the shared ${isDraft ? "Drafts" : "Saved"} folder?`))
+      return;
+    runLocked(async () => {
+      const deletingActiveDraft = isDraft && active.kind === "draft" && active.id === entry.id;
+      if (!deletingActiveDraft) await persistCurrent();
+      const deletingActiveSaved = !isDraft && active.kind === "saved" && active.name === entry.name;
+      await request(`/api/${folder}/${encodeURIComponent(isDraft ? entry.id : entry.name)}`, { method: "DELETE" });
+      if (deletingActiveDraft || deletingActiveSaved)
+        loadDocument({ code: "", title: UNTITLED }, "new");
+      await refreshWorkspace();
+      const message = isDraft ? "Draft deleted" : "Saved file deleted";
+      status.textContent = message;
+      notify(message);
+    });
+  }
+
   function openSaved(name) {
     runLocked(async () => {
       await persistCurrent();
@@ -548,6 +587,7 @@ export function setupDocuments({
         status.textContent = "Saved file is up to date";
         return;
       }
+      if (!active.sourceName) return;
       const saved = await request(
         `/api/drafts/${encodeURIComponent(active.id)}/save`,
         { method: "POST", body: {} },
@@ -556,6 +596,9 @@ export function setupDocuments({
       await refreshWorkspace();
       status.textContent = `Saved ${saved.name}`;
       notify(`Saved ${saved.name}`);
+    }).then((completed) => {
+      if (completed && active.kind === "draft" && !active.sourceName)
+        openSaveDialog(false);
     });
   });
 

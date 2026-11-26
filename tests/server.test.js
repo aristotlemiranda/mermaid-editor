@@ -252,6 +252,131 @@ test("older JSON audit entries appear on their Singapore dates without changing 
   assert.deepEqual(JSON.parse(readFileSync(auditPath, "utf8")), entries);
 });
 
+test("a signed-in regular user can delete a shared draft while its saved source stays protected", async (t) => {
+  const timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const dataDir = join(root, "data");
+  const code = "flowchart LR\n A --> B";
+  writeFileSync(join(dataDir, "saved", "Original.mmd"), code);
+  const opened = await adminJson(`${url}/api/saved/Original.mmd/open`, {
+    method: "POST", body: {},
+  });
+  assert.equal(opened.response.status, 200);
+  const { id } = opened.body;
+  const draftUrl = `${url}/api/drafts/${id}`;
+  const savedUrl = `${url}/api/saved/Original.mmd`;
+  const created = await adminJson(`${url}/api/admin/users`, {
+    method: "POST", body: { username: "alice" },
+  });
+  assert.equal(created.response.status, 201);
+  const otp = new TOTP({ secret: created.body.secret }).generate({ timestamp });
+  const login = await json(`${url}/api/auth/login`, {
+    method: "POST", body: { username: "alice", otp },
+  });
+  assert.equal(login.response.status, 200);
+  const removal = { method: "DELETE", headers: { Cookie: sessionCookie(login) } };
+
+  assert.equal((await json(draftUrl, { method: "DELETE" })).response.status, 401);
+  assert.equal((await adminJson(draftUrl)).response.status, 200);
+  assert.equal((await json(`${url}/api/drafts/Original.mmd`, removal)).body.code, "INVALID_ID");
+  assert.equal((await json(savedUrl, removal)).response.status, 403);
+  assert.equal((await json(draftUrl, removal)).response.status, 200);
+  assert.equal((await adminJson(draftUrl)).response.status, 404);
+  assert.equal((await json(draftUrl, removal)).response.status, 404);
+  assert.deepEqual(readdirSync(join(dataDir, "drafts")), []);
+  assert.equal((await adminJson(savedUrl)).body.code, code);
+
+  const audit = JSON.parse(readFileSync(join(dataDir, "audit-2023-11-15.json"), "utf8"));
+  assert.deepEqual(audit.filter(({ action }) => action === "draft_deleted"), [{
+    timestamp: new Date(timestamp).toISOString(),
+    username: "alice",
+    role: "user",
+    action: "draft_deleted",
+    draftId: id,
+    fileName: "Original.mmd",
+    description: 'alice deleted draft for "Original.mmd"',
+  }]);
+});
+
+test("group permissions grant and revoke specific operations for an already signed-in user", async (t) => {
+  const timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const admin = (path, method, body) => adminJson(url + path, { method, body });
+  const created = await admin("/api/admin/users", "POST", { username: "alice" });
+  const otp = new TOTP({ secret: created.body.secret }).generate({ timestamp });
+  const login = await json(`${url}/api/auth/login`, {
+    method: "POST", body: { username: "alice", otp },
+  });
+  const headers = { Cookie: sessionCookie(login) };
+  const user = (path, method, body) => json(url + path, { method, headers, body });
+  const audit = () => fetch(`${url}/admin/audit`, { headers });
+  const userPath = "/api/admin/users";
+  const groupsPath = "/api/admin/groups";
+  const draft = await admin("/api/drafts", "POST", { code: "graph LR\n A --> B" });
+  const draftPath = `/api/drafts/${draft.body.id}`;
+  const saved = await admin(`${draftPath}/save`, "POST", { name: "Diagram" });
+  assert.equal(saved.response.status, 200);
+  const savedPath = "/api/saved/Diagram.mmd";
+  const { body: defaults } = await admin(groupsPath);
+  assert.deepEqual(defaults.groups, [{
+    id: "default", name: "Default access", permissions: ["deleteDraft"], members: ["alice"],
+  }]);
+  assert.deepEqual((await user("/api/auth/session")).body.permissions, ["deleteDraft"]);
+  assert.equal((await user(groupsPath)).response.status, 403);
+  assert.equal((await user(groupsPath, "POST", { name: "Self grant", permissions: ["deleteSaved"], members: ["alice"] })).response.status, 403);
+  assert.equal((await user(savedPath, "DELETE")).response.status, 403);
+  assert.equal((await audit()).status, 403);
+  assert.equal((await user(userPath, "POST", { username: "bob" })).response.status, 403);
+
+  const group = await admin(groupsPath, "POST", {
+    name: "Operators", permissions: ["viewAudit", "addUser"], members: ["alice"],
+  });
+  assert.equal(group.response.status, 201);
+  const groupPath = `${groupsPath}/${group.body.id}`;
+  assert.equal((await audit()).status, 200);
+  assert.equal((await admin(`${groupsPath}/default`, "PUT", {
+    permissions: ["deleteDraft", "deleteSaved"], members: [],
+  })).response.status, 200);
+  const bob = await user(userPath, "POST", { username: "bob" });
+  assert.equal(bob.response.status, 201);
+  const bobLogin = await json(`${url}/api/auth/login`, {
+    method: "POST",
+    body: { username: "bob", otp: new TOTP({ secret: bob.body.secret }).generate({ timestamp }) },
+  });
+  const bobHeaders = { Cookie: sessionCookie(bobLogin) };
+  assert.deepEqual((await json(`${url}/api/auth/session`, { headers: bobHeaders })).body.permissions, []);
+  assert.equal((await user(`${userPath}/bob/enrollment`)).response.status, 403);
+  assert.equal((await user(`${userPath}/bob`, "DELETE")).response.status, 403);
+  assert.equal((await user("/api/admin/session-config")).response.status, 403);
+  assert.equal((await user(savedPath, "DELETE")).response.status, 403);
+
+  const reloaded = await fixture(t, {
+    now: () => timestamp,
+    initialUsers: readFileSync(join(root, "data", "users.json"), "utf8"),
+  });
+  const reloadedGroups = await reloaded.json(reloaded.url + groupsPath);
+  assert.deepEqual(reloadedGroups.body.groups.find(({ id }) => id === group.body.id), group.body);
+
+  assert.equal((await admin(groupPath, "PUT", {
+    ...group.body, permissions: ["deleteSaved", "deleteUser"],
+  })).response.status, 200);
+  assert.equal((await admin(`${groupsPath}/default`, "PUT", {
+    permissions: ["deleteDraft"], members: ["bob"],
+  })).response.status, 200);
+  assert.equal((await audit()).status, 403);
+  assert.equal((await user(userPath, "POST", { username: "carol" })).response.status, 403);
+  const opened = await user(`${savedPath}/open`, "POST", {});
+  assert.equal((await user(`/api/drafts/${opened.body.id}`, "DELETE")).response.status, 403);
+  assert.equal((await user(`${userPath}/admin`, "DELETE")).response.status, 404);
+  assert.equal((await user(`${userPath}/bob`, "DELETE")).response.status, 200);
+  assert.equal((await user(savedPath, "DELETE")).response.status, 200);
+  assert.equal((await user(savedPath)).response.status, 404);
+  assert.equal((await user(`/api/drafts/${opened.body.id}`)).body.code, draft.body.code);
+  assert.equal((await admin(groupPath, "DELETE")).response.status, 200);
+  assert.deepEqual((await user("/api/auth/session")).body.permissions, []);
+  assert.equal((await user(`${userPath}/alice`, "DELETE")).response.status, 403);
+});
+
 test("audit records successful admin, session, and file activity without private payloads", async (t) => {
   const timestamp = 1700000000000;
   const now = () => timestamp;

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { TOTP } from "otpauth";
 
 async function workspaceState(request) {
   const response = await request.get("/api/workspace");
@@ -44,12 +45,12 @@ function expectPhysicalDraft(storagePath, draft, code) {
 
 function expectDraftRemoved(storagePath, id) {
   const files = draftPaths(storagePath, id);
-  expect(existsSync(files.source), "Saved draft source must be removed").toBe(
+  expect(existsSync(files.source), "Draft source must be removed").toBe(
     false,
   );
   expect(
     existsSync(files.metadata),
-    "Saved draft metadata must be removed",
+    "Draft metadata must be removed",
   ).toBe(false);
 }
 
@@ -97,6 +98,173 @@ function waitForPost(page, pathname) {
       new URL(response.url()).pathname === pathname,
   );
 }
+
+test("a regular user can cancel or confirm deletion of an open draft", async ({
+  page,
+  request,
+}) => {
+  const { storagePath } = await workspaceState(request);
+  const unique = randomUUID();
+  const name = `delete-${unique}`;
+  const code = "flowchart LR\n A[Saved source] --> B[Protected]";
+  const saved = await seedSaved(request, { name, title: name, code });
+  const username = `delete-${unique.slice(0, 8)}`;
+  const account = await request.post("/api/admin/users", { data: { username } });
+  expect(account.status()).toBe(201);
+  const { secret } = await account.json();
+  const login = await page.request.post("/api/auth/login", {
+    data: { username, otp: new TOTP({ secret }).generate() },
+  });
+  expect(login.ok()).toBe(true);
+  await page.goto("/");
+  const draft = await openSaved(page, saved);
+  const buttonName = `Delete draft ${draft.title}`;
+  const sidebarDelete = page.locator("#draft-list").getByRole("button", { name: buttonName });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await sidebarDelete.click();
+  await expect(sidebarDelete).toBeVisible();
+  expectPhysicalDraft(storagePath, draft, code);
+
+  await page.getByRole("button", { name: "Show more drafts", exact: true }).click();
+  const browser = page.getByRole("dialog", { name: "Browse files" });
+  await browser.getByRole("tab", { name: "Saved", exact: true }).click();
+  await expect(browser.getByRole("button", { name: /^Delete (draft|saved file) / })).toHaveCount(0);
+  await browser.getByRole("tab", { name: "Drafts", exact: true }).click();
+  await browser.getByRole("searchbox", { name: "Search drafts" }).fill(name);
+  const deleteButton = browser.getByRole("button", { name: buttonName });
+  page.once("dialog", (dialog) => dialog.accept());
+  await deleteButton.click();
+  await expect(browser.locator("#draft-browse-list")).toHaveText("No matching drafts.");
+  await expect(sidebarDelete).toHaveCount(0);
+  expectDraftRemoved(storagePath, draft.id);
+  expect(readFileSync(join(storagePath, "saved", saved.name), "utf8")).toBe(code);
+  await browser.getByRole("button", { name: "Close file browser" }).click();
+  await expect(page.locator("#diagram-title")).toHaveValue("Untitled diagram");
+  await expect(page.locator(".cm-content")).toHaveText("");
+  await page.reload();
+  await expect(page.locator("#file-status")).toHaveText("Local folders ready");
+  await expect(sidebarDelete).toHaveCount(0);
+});
+
+test("the administrator can move users between lists and save group permissions", async ({
+  page,
+  request,
+}) => {
+  const unique = randomUUID().slice(0, 8);
+  const username = `group-${unique}`;
+  const account = await request.post("/api/admin/users", { data: { username } });
+  expect(account.status()).toBe(201);
+  const { secret } = await account.json();
+  const name = `group-${unique}`;
+  const saved = await seedSaved(request, { name, title: name, code: "graph LR\n A --> B" });
+
+  await page.goto("/admin");
+  const groups = page.getByRole("region", { name: "User groups" });
+  await groups.getByRole("button", { name: "New group" }).click();
+  await groups.getByRole("textbox", { name: "Group name" }).fill(`File managers ${unique}`);
+  await groups.getByRole("checkbox", { name: "Delete saved files" }).check();
+  await groups.getByRole("checkbox", { name: "View audit logs" }).check();
+  const available = groups.getByRole("region", { name: "Available users" });
+  const members = groups.getByRole("region", { name: "Group members" });
+  const leftUser = available.getByRole("button", { name: username, exact: true });
+  const rightUser = members.getByRole("button", { name: username, exact: true });
+  const moveRight = groups.getByRole("button", { name: "Add selected users to group" });
+  const moveLeft = groups.getByRole("button", { name: "Remove selected users from group" });
+  await expect(leftUser).toBeVisible();
+  const availableBox = await available.boundingBox();
+  const membersBox = await members.boundingBox();
+  const arrowBox = await moveRight.boundingBox();
+  expect(availableBox.x + availableBox.width).toBeLessThanOrEqual(arrowBox.x);
+  expect(arrowBox.x + arrowBox.width).toBeLessThanOrEqual(membersBox.x);
+  await expect(moveRight).toBeDisabled();
+  await expect(moveLeft).toBeDisabled();
+  await leftUser.press("Space");
+  await expect(leftUser).toHaveAttribute("aria-pressed", "true");
+  await moveRight.press("Enter");
+  await expect(rightUser).toBeVisible();
+  await expect(leftUser).toHaveCount(0);
+  await rightUser.dragTo(available.getByRole("heading"));
+  await expect(leftUser).toBeVisible();
+  await expect(rightUser).toHaveCount(0);
+  await leftUser.dragTo(members.getByRole("heading"));
+  await expect(rightUser).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const narrowAvailable = await available.boundingBox();
+  const narrowMembers = await members.boundingBox();
+  expect(narrowAvailable.y + narrowAvailable.height).toBeLessThanOrEqual(narrowMembers.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  const otherUser = `other-${unique}`;
+  await page.getByRole("textbox", { name: "New username" }).fill(otherUser);
+  await page.getByRole("button", { name: "Create user" }).click();
+  await page.getByRole("button", { name: "Close setup" }).click();
+  const leftOtherUser = available.getByRole("button", { name: otherUser, exact: true });
+  const rightOtherUser = members.getByRole("button", { name: otherUser, exact: true });
+  await expect(leftOtherUser).toBeVisible();
+  await expect(groups.getByRole("checkbox", { name: "Delete saved files" })).toBeChecked();
+  await rightUser.click();
+  await moveLeft.click();
+  await leftUser.click();
+  await leftOtherUser.click();
+  await moveRight.click();
+  await expect(rightUser).toBeVisible();
+  await expect(rightOtherUser).toBeVisible();
+  await rightOtherUser.click();
+  await moveLeft.click();
+  await expect(leftOtherUser).toBeVisible();
+  await groups.getByRole("textbox", { name: "Group name" }).fill("Default access");
+  await groups.getByRole("button", { name: "Save group" }).click();
+  const errorToast = groups.getByRole("alert");
+  await expect(errorToast).toHaveText("That group name is already in use.");
+  expect((await errorToast.boundingBox()).y).toBeLessThan(48);
+  await groups.getByRole("textbox", { name: "Group name" }).fill(`File managers ${unique}`);
+  await groups.getByRole("button", { name: "Save group" }).click();
+  const savedToast = groups.getByText("Group saved.", { exact: true });
+  await expect(savedToast).toBeVisible();
+  expect((await savedToast.boundingBox()).y).toBeLessThan(48);
+  await expect(errorToast).toBeHidden();
+  await page.reload();
+  await groups.getByRole("combobox", { name: "Group", exact: true }).selectOption({ label: `File managers ${unique}` });
+  await expect(rightUser).toBeVisible();
+  await expect(leftOtherUser).toBeVisible();
+
+  const login = await page.request.post("/api/auth/login", {
+    data: { username, otp: new TOTP({ secret }).generate() },
+  });
+  expect(login.ok()).toBe(true);
+  await page.goto("/");
+  await page.getByRole("link", { name: "Audit logs" }).click();
+  await expect(page.getByRole("heading", { name: "Audit logs" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Admin Console" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Open Editor" }).click();
+  await page.getByRole("button", { name: "Show more saved files", exact: true }).click();
+  const browser = page.getByRole("dialog", { name: "Browse files" });
+  await browser.getByRole("searchbox", { name: "Search saved files" }).fill(name);
+  page.once("dialog", (dialog) => dialog.accept());
+  await browser.getByRole("button", { name: `Delete saved file ${saved.name}` }).click();
+  await expect(browser.locator("#saved-browse-list")).toHaveText("No matching saved files.");
+  expect((await page.request.get(`/api/saved/${saved.name}`)).status()).toBe(404);
+});
+
+test("edits can still be saved after the open draft is deleted in another session", async ({
+  page,
+  request,
+}) => {
+  const title = `Recover ${randomUUID()}`;
+  const original = "graph LR\n A --> B";
+  const edited = "graph LR\n Latest --> Changes";
+  await page.goto("/");
+  await page.locator("#file-new").click();
+  await page.locator("#diagram-title").fill(title);
+  await page.locator(".cm-content").fill(original);
+  const draft = await waitForDraft(request, { title, code: original });
+  expect((await request.delete(`/api/drafts/${draft.id}`)).ok()).toBe(true);
+  await page.locator(".cm-content").fill(edited);
+  const recovered = await waitForDraft(request, { title, code: edited });
+  expect(recovered.id).not.toBe(draft.id);
+});
 
 test("opening another diagram does not undo into the previous file", async ({
   page,

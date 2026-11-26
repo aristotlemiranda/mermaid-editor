@@ -173,7 +173,7 @@ test("admin manages a user and switches their own account to authenticator sign-
     await page.getByLabel("New username").fill("alice");
     await page.getByRole("button", { name: "Create user" }).click();
     const user = await readEnrollment(page, "alice");
-    await expect(page.getByRole("listitem").filter({ hasText: "alice" })).toBeVisible();
+    await expect(page.locator("#user-list").getByRole("listitem").filter({ hasText: "alice" })).toBeVisible();
     await page.getByRole("button", { name: "Close setup" }).click();
     await expect(page.getByTestId("setup-key")).toBeEmpty();
 

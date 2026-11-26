@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { productName } from "../shared/product.js";
 import { themeOptions } from "../shared/theme-options.js";
+import { permissionLabels } from "./groups.js";
 
 const brandIcon = `data:image/png;base64,${readFileSync(
   new URL("../shared/mermaid-code2graph.png", import.meta.url),
 ).toString("base64")}`;
 const pageThemes = readFileSync(new URL("../shared/page-themes.css", import.meta.url), "utf8");
 const profileStyles = readFileSync(new URL("../shared/profile.css", import.meta.url), "utf8");
+const toastStyles = readFileSync(new URL("../shared/toast.css", import.meta.url), "utf8");
 const otpInput = `<label>Authenticator code
   <input name="otp" type="text" inputmode="numeric" autocomplete="one-time-code"
     pattern="[0-9]{6}" minlength="6" maxlength="6" required />
@@ -77,6 +79,34 @@ function page(title, content, { username, pageTheme = "studio" } = {}) {
       gap: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--page-border, #e7e7ef); overflow-wrap: anywhere; }
     .user-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
     .admin-auth-actions { justify-content: flex-start; }
+    .group-picker { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem; }
+    .group-options { display: grid; gap: .4rem; min-width: 0; margin: 0;
+      border: 1px solid var(--page-border, #e1e0ea); border-radius: .45rem; }
+    .group-options label { display: flex; align-items: center; gap: .55rem; overflow-wrap: anywhere; }
+    .group-options input { width: auto; margin: 0; accent-color: var(--page-accent, #6545c5); }
+    .membership-help { margin: 0 0 .4rem; color: var(--page-muted, #666176); }
+    .member-transfer { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: .65rem; }
+    .member-pane { min-width: 0; min-height: 8rem; padding: .65rem;
+      border: 1px solid var(--page-border, #e1e0ea); border-radius: .45rem; }
+    .member-pane.drop-target { border-color: var(--page-accent, #6545c5);
+      background: var(--page-accent-soft, #f2edf9); }
+    .member-pane h3 { margin: 0 0 .45rem; font-size: 1rem; }
+    .member-pane p { margin: .45rem 0 0; color: var(--page-muted, #666176); }
+    .member-pane ul { display: grid; gap: .25rem; margin: 0; padding: .2rem; list-style: none;
+      max-height: 13rem; overflow: auto; }
+    .member-pane button { width: 100%; text-align: left; overflow-wrap: anywhere; cursor: grab; }
+    .member-pane button[aria-pressed="true"] { border-color: var(--page-accent, #6545c5);
+      background: var(--page-accent-soft, #f2edf9); font-weight: 650; }
+    .member-transfer-actions { display: grid; align-self: center; gap: .4rem; }
+    .member-transfer-actions button { min-width: 2.75rem; min-height: 2.75rem; padding: .4rem .6rem; font-weight: 700; }
+    .member-transfer-actions button:disabled { cursor: default; }
+    .transfer-vertical { display: none; }
+    @media (max-width: 550px) {
+      .member-transfer { grid-template-columns: minmax(0, 1fr); }
+      .member-transfer-actions { display: flex; justify-content: center; }
+      .transfer-horizontal { display: none; }
+      .transfer-vertical { display: inline; }
+    }
     #new-password-fields { display: grid; gap: .875rem; }
     .setup { border: 1px solid var(--page-border, #e1e0ea); border-radius: .75rem; width: min(100% - 2rem, 26rem);
       max-height: calc(100% - 2rem); overflow: auto; padding: 1.25rem; color: inherit;
@@ -105,6 +135,7 @@ function page(title, content, { username, pageTheme = "studio" } = {}) {
     }
     @media (max-width: 380px) { .brand-light { display: block; } }
     ${profileStyles}
+    ${toastStyles}
   </style>
   <script type="module" src="/account-client.js"></script>
 </head>
@@ -170,14 +201,69 @@ export function loginPage(admin, enrolled, expired = false) {
   `);
 }
 
-export function adminPage(enrolled, username, pageTheme) {
+function groupPanel() {
+  return `<section class="panel" aria-labelledby="user-groups-title">
+    <h2 id="user-groups-title">User groups</h2>
+    <div class="group-picker">
+      <label>Group <select id="group-select" disabled></select></label>
+      <button type="button" id="new-group" disabled>New group</button>
+    </div>
+    <form id="group-form" hidden>
+      <label>Group name <input name="name" maxlength="60" required /></label>
+      <fieldset class="group-options" id="group-permissions">
+        <legend>Permissions</legend>
+        ${Object.entries(permissionLabels).map(([value, label]) =>
+          `<label><input type="checkbox" name="permission" value="${value}" />${label}</label>`,
+        ).join("")}
+      </fieldset>
+      <fieldset class="group-options" id="group-membership">
+        <legend>Membership</legend>
+        <p class="membership-help">Select users and use the arrows, or drag users between lists. Save the group to apply your changes.</p>
+        <div class="member-transfer">
+          <section class="member-pane" id="group-available-pane" aria-labelledby="group-available-title">
+            <h3 id="group-available-title">Available users</h3>
+            <ul></ul>
+            <p hidden>No users to add.</p>
+          </section>
+          <div class="member-transfer-actions" role="group" aria-label="Move selected users">
+            <button type="button" id="group-add-members" aria-label="Add selected users to group"
+              title="Add selected users to group" disabled>
+              <span class="transfer-horizontal" aria-hidden="true">&gt;&gt;</span>
+              <span class="transfer-vertical" aria-hidden="true">↓</span>
+            </button>
+            <button type="button" id="group-remove-members" aria-label="Remove selected users from group"
+              title="Remove selected users from group" disabled>
+              <span class="transfer-horizontal" aria-hidden="true">&lt;&lt;</span>
+              <span class="transfer-vertical" aria-hidden="true">↑</span>
+            </button>
+          </div>
+          <section class="member-pane" id="group-members-pane" aria-labelledby="group-members-title">
+            <h3 id="group-members-title">Group members</h3>
+            <ul></ul>
+            <p hidden>No group members.</p>
+          </section>
+        </div>
+      </fieldset>
+      <div class="user-actions">
+        <button type="button" id="delete-group" class="danger">Delete group</button>
+        <button type="submit" class="primary">Save group</button>
+      </div>
+    </form>
+    <p id="group-status" class="toast" role="status" hidden></p>
+    <p id="group-error" class="toast" role="alert" hidden></p>
+  </section>`;
+}
+
+export function adminPage(enrolled, username, pageTheme, { isAdmin, permissions }) {
   return page("Admin Console", `
     <div class="page-heading">
       <h1>Admin Console</h1>
-      <a class="navigation-link" href="/admin/audit">${auditIcon}<span>Audit logs</span></a>
+      ${permissions.includes("viewAudit")
+        ? `<a class="navigation-link" href="/admin/audit">${auditIcon}<span>Audit logs</span></a>`
+        : ""}
     </div>
     <p id="page-error" role="alert" hidden></p>
-    <section class="panel">
+    <section class="panel"${isAdmin ? "" : " hidden"}>
       <h2>Administrator authenticator</h2>
       <p id="admin-status" role="status">${enrolled ? "Authenticator enabled." : "Set up an authenticator to replace password sign-in."}</p>
       <div class="user-actions admin-auth-actions">
@@ -188,7 +274,7 @@ export function adminPage(enrolled, username, pageTheme) {
       </div>
       <p id="admin-password-status" role="status" hidden></p>
     </section>
-    <section class="panel">
+    <section class="panel"${isAdmin ? "" : " hidden"}>
       <h2>Session settings</h2>
       <p>Changes apply to new sign-ins and renewed sessions.</p>
       <form id="session-settings">
@@ -198,8 +284,8 @@ export function adminPage(enrolled, username, pageTheme) {
         <p id="session-settings-status" role="status" hidden></p>
       </form>
     </section>
-    <div class="grid">
-      <section class="panel">
+    <div class="grid" id="user-management" data-admin="${isAdmin}" data-remove="${permissions.includes("deleteUser")}">
+      <section class="panel"${permissions.includes("addUser") ? "" : " hidden"}>
         <h2>Create a user</h2>
         <form id="create-user">
           <label>New username <input name="username" autocomplete="off" maxlength="40" required /></label>
@@ -212,6 +298,7 @@ export function adminPage(enrolled, username, pageTheme) {
         <ul id="user-list"></ul>
       </section>
     </div>
+    ${isAdmin ? groupPanel() : ""}
     <dialog id="admin-credential-dialog" class="setup" aria-labelledby="admin-credential-title" aria-describedby="admin-credential-description">
       <h2 id="admin-credential-title"></h2>
       <p id="admin-credential-description"></p>
@@ -258,7 +345,7 @@ export function adminPage(enrolled, username, pageTheme) {
   `, { username, pageTheme });
 }
 
-export function auditPage({ date, dates, entries, newer, older, unavailable, legacyUnavailable }, { username, pageTheme }) {
+export function auditPage({ date, dates, entries, newer, older, unavailable, legacyUnavailable }, { username, pageTheme, canManageUsers }) {
   const dateOptions = dates.includes(date) ? dates : [date, ...dates];
   const rows = entries.map(({ timestamp, localTime, username, role, description }) => `<tr>
       <td><time datetime="${escapeHtml(timestamp)}">${escapeHtml(localTime)}</time></td>
@@ -270,7 +357,7 @@ export function auditPage({ date, dates, entries, newer, older, unavailable, leg
   return page("Audit logs", `
     <div class="page-heading">
       <h1>Audit logs</h1>
-      <a class="navigation-link" href="/admin">${administrationIcon}<span>Admin Console</span></a>
+      ${canManageUsers ? `<a class="navigation-link" href="/admin">${administrationIcon}<span>Admin Console</span></a>` : ""}
     </div>
     <p id="page-error" role="alert" hidden></p>
     <section class="panel">

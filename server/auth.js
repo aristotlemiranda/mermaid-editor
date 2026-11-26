@@ -104,6 +104,14 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
     return session;
   }
 
+  function requirePermission(request, ...required) {
+    const session = requireSession(request);
+    const permissions = accounts.permissions(session.identity);
+    if (!required.some((key) => permissions.includes(key)))
+      throw new WorkspaceError(403, "PERMISSION_REQUIRED", "Your account does not have permission for this action.");
+    return session;
+  }
+
   function issueSession(request, response, identity, token) {
     const timestamp = now();
     const { sessionHours, graceMinutes } = accounts.sessionConfig();
@@ -137,8 +145,10 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
       sendJson(response, status, value);
       return true;
     };
-    if (method === "GET" && path === "/api/auth/session")
-      return send(200, requireSession(request).identity);
+    if (method === "GET" && path === "/api/auth/session") {
+      const { identity } = requireSession(request);
+      return send(200, { ...identity, permissions: accounts.permissions(identity) });
+    }
     if (method === "GET" && path === "/api/auth/session/window") {
       const session = getSession(request, { allowRenewal: true });
       if (!session)
@@ -186,7 +196,46 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
     }
     if (!path.startsWith("/api/admin/")) return false;
 
+    if (path === "/api/admin/users" && method === "GET") {
+      requirePermission(request, "addUser", "deleteUser");
+      return send(200, { users: accounts.listUsers() });
+    }
+    if (path === "/api/admin/users" && method === "POST") {
+      requirePermission(request, "addUser");
+      const body = await readJson(request);
+      const { identity } = requirePermission(request, "addUser");
+      const { username, totpSecret } = accounts.addUser(body.username, identity);
+      audit.record(identity, "user_created", { targetUsername: username });
+      return send(201, await enrollment(username, totpSecret));
+    }
+    const userPath = path.match(/^\/api\/admin\/users\/([a-z0-9._-]+)$/i);
+    if (userPath && method === "DELETE") {
+      const { identity } = requirePermission(request, "deleteUser");
+      const username = accounts.removeUser(userPath[1]);
+      for (const [hash, active] of sessions) {
+        if (active.identity.username === username) sessions.delete(hash);
+      }
+      audit.record(identity, "user_removed", { targetUsername: username });
+      return send(200, { users: accounts.listUsers() });
+    }
+
     requireSession(request, true);
+    const groupPath = path.match(/^\/api\/admin\/groups\/([a-z0-9-]+)$/);
+    if (path === "/api/admin/groups" && method === "GET")
+      return send(200, { groups: accounts.groups.list(), users: accounts.listUsers() });
+    if ((path === "/api/admin/groups" && method === "POST") || (groupPath && method === "PUT")) {
+      const input = await readJson(request);
+      const { identity } = requireSession(request, true);
+      const group = accounts.groups.save(groupPath?.[1], input);
+      audit.record(identity, groupPath ? "group_updated" : "group_created", { groupName: group.name });
+      return send(groupPath ? 200 : 201, group);
+    }
+    if (groupPath && method === "DELETE") {
+      const { identity } = requireSession(request, true);
+      const group = accounts.groups.remove(groupPath[1]);
+      audit.record(identity, "group_deleted", { groupName: group.name });
+      return send(200, { ok: true });
+    }
     if (path === "/api/admin/session-config" && method === "GET")
       return send(200, accounts.sessionConfig());
     if (path === "/api/admin/session-config" && method === "PUT") {
@@ -200,22 +249,6 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
     }
     const body = method === "POST" ? await readJson(request) : null;
     const session = requireSession(request, true);
-    if (path === "/api/admin/users" && method === "GET")
-      return send(200, { users: accounts.listUsers() });
-    if (path === "/api/admin/users" && method === "POST") {
-      const { username, totpSecret } = accounts.addUser(body.username);
-      audit.record(session.identity, "user_created", { targetUsername: username });
-      return send(201, await enrollment(username, totpSecret));
-    }
-    const userPath = path.match(/^\/api\/admin\/users\/([a-z0-9._-]+)$/i);
-    if (userPath && method === "DELETE") {
-      const username = accounts.removeUser(userPath[1]);
-      for (const [hash, active] of sessions) {
-        if (active.identity.username === username) sessions.delete(hash);
-      }
-      audit.record(session.identity, "user_removed", { targetUsername: username });
-      return send(200, { users: accounts.listUsers() });
-    }
     const userEnrollment = path.match(/^\/api\/admin\/users\/([a-z0-9._-]+)\/enrollment$/);
     if (userEnrollment && method === "GET") {
       const user = accounts.getUser(userEnrollment[1]);
@@ -270,8 +303,9 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
   }
 
   return {
-    handle, getSession, requireSession,
+    handle, getSession, requireSession, requirePermission,
     adminEnrolled: accounts.adminEnrolled,
+    permissions: accounts.permissions,
     preferences: accounts.preferences,
     sessionWindow,
   };

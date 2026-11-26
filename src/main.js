@@ -27,6 +27,7 @@ import brandIcon from "../shared/mermaid-code2graph.png?inline";
 import "./style.css";
 import "../shared/page-themes.css";
 import "../shared/profile.css";
+import "../shared/toast.css";
 
 const $ = (id) => document.getElementById(id);
 $("brand-mark").src = brandIcon;
@@ -723,12 +724,15 @@ if (location.protocol !== "file:") {
   });
   const signOut = $("workspace-sign-out");
   const adminLink = $("admin-panel-link");
-  adminLink.addEventListener("click", async (event) => {
-    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    await themeWrites;
-    location.assign(adminLink.href);
-  });
+  const auditLink = $("audit-panel-link");
+  for (const link of [adminLink, auditLink]) {
+    link.addEventListener("click", async (event) => {
+      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      await themeWrites;
+      location.assign(link.href);
+    });
+  }
   fetch("/api/auth/session", { cache: "no-store" })
     .then((response) => response.ok ? response.json() : null)
     .then((session) => {
@@ -737,7 +741,10 @@ if (location.protocol !== "file:") {
       username.textContent = `Hello, ${session.username}!`;
       username.closest(".app-header").classList.add("signed-in");
       signOut.hidden = false;
-      adminLink.hidden = session.role !== "admin";
+      const permissions = session.permissions ?? [];
+      adminLink.hidden = session.role !== "admin" &&
+        !permissions.includes("addUser") && !permissions.includes("deleteUser");
+      auditLink.hidden = !adminLink.hidden || !permissions.includes("viewAudit");
       window.addEventListener("pageshow", (event) => {
         if (event.persisted) location.reload();
       });
