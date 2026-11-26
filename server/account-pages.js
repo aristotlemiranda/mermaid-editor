@@ -76,6 +76,8 @@ function page(title, content, { username, pageTheme = "studio" } = {}) {
     #user-list li { display: flex; align-items: center; justify-content: space-between;
       gap: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--page-border, #e7e7ef); overflow-wrap: anywhere; }
     .user-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
+    .admin-auth-actions { justify-content: flex-start; }
+    #new-password-fields { display: grid; gap: .875rem; }
     .setup { border: 1px solid var(--page-border, #e1e0ea); border-radius: .75rem; width: min(100% - 2rem, 26rem);
       max-height: calc(100% - 2rem); overflow: auto; padding: 1.25rem; color: inherit;
       background: var(--page-surface, #fff); }
@@ -178,7 +180,13 @@ export function adminPage(enrolled, username, pageTheme) {
     <section class="panel">
       <h2>Administrator authenticator</h2>
       <p id="admin-status" role="status">${enrolled ? "Authenticator enabled." : "Set up an authenticator to replace password sign-in."}</p>
-      <button type="button" id="enable-totp"${enrolled ? " hidden" : ""}>Enable authenticator</button>
+      <div class="user-actions admin-auth-actions">
+        <button type="button" id="enable-totp"${enrolled ? " hidden" : ""}>Enable authenticator</button>
+        <button type="button" id="reset-totp" data-admin-action="reset"${enrolled ? "" : " hidden"}>Reset authenticator</button>
+        <button type="button" id="disable-totp" data-admin-action="disable"${enrolled ? "" : " hidden"}>Disable authenticator</button>
+        <button type="button" data-admin-action="password">Change administrator password</button>
+      </div>
+      <p id="admin-password-status" role="status" hidden></p>
     </section>
     <section class="panel">
       <h2>Session settings</h2>
@@ -204,6 +212,28 @@ export function adminPage(enrolled, username, pageTheme) {
         <ul id="user-list"></ul>
       </section>
     </div>
+    <dialog id="admin-credential-dialog" class="setup" aria-labelledby="admin-credential-title" aria-describedby="admin-credential-description">
+      <h2 id="admin-credential-title"></h2>
+      <p id="admin-credential-description"></p>
+      <form id="admin-credential-form" method="post">
+        <label>Current administrator password
+          <input name="password" type="password" autocomplete="current-password" maxlength="256" required />
+        </label>
+        <div id="new-password-fields" hidden>
+          <label>New password
+            <input name="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" />
+          </label>
+          <label>Confirm new password
+            <input name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" />
+          </label>
+        </div>
+        <p id="admin-credential-error" role="alert" hidden></p>
+        <div class="user-actions">
+          <button type="button" id="cancel-admin-credential">Cancel</button>
+          <button type="submit" id="submit-admin-credential" class="primary"></button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="setup-dialog" class="setup" aria-labelledby="setup-title">
       <h2 id="setup-title">Authenticator setup</h2>
       <p>Scan this code with your authenticator app. Use the setup key for manual entry.</p>

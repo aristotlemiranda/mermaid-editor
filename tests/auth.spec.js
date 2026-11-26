@@ -44,6 +44,91 @@ async function signOutFromProfile(page) {
   await signOut.click();
 }
 
+test("admin console can change the password, rotate the setup key, and disable the authenticator", async ({ page }) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mermaid-admin-credentials-"));
+  const timestamp = 1700000000000;
+  const server = createWorkspaceServer({ dataDir, now: () => timestamp });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const newPassword = "a replacement admin password";
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${url}/admin/login`);
+    await page.getByLabel("Username").fill("admin");
+    await page.getByLabel("Password").fill("admin");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    const enable = page.getByRole("button", { name: "Enable authenticator" });
+    const reset = page.getByRole("button", { name: "Reset authenticator" });
+    const disable = page.getByRole("button", { name: "Disable authenticator" });
+    await expect(enable).toBeVisible();
+    await expect(reset).toBeHidden();
+    await expect(disable).toBeHidden();
+    await enable.click();
+    const original = await readEnrollment(page, "admin");
+    const confirmSetup = page.getByRole("button", { name: "Confirm setup" });
+    await page.getByLabel("Authenticator code").fill(original.generate({ timestamp }));
+    await confirmSetup.click();
+    await expect(reset).toBeVisible();
+
+    await page.getByRole("button", { name: "Change administrator password" }).click();
+    const password = page.getByRole("dialog", { name: "Change administrator password" });
+    await password.getByLabel("Current administrator password").fill("admin");
+    await password.getByLabel("New password", { exact: true }).fill(newPassword);
+    await password.getByLabel("Confirm new password").fill(newPassword + "x");
+    await password.getByRole("button", { name: "Change password" }).click();
+    await expect(password.getByRole("alert")).toHaveText("The new passwords do not match.");
+    await password.getByLabel("New password", { exact: true }).fill(newPassword);
+    await password.getByLabel("Confirm new password").fill(newPassword);
+    await password.getByRole("button", { name: "Change password" }).click();
+    await expect(password).toBeHidden();
+    await expect(page.getByText("Administrator password changed.", { exact: true })).toBeVisible();
+
+    await reset.click();
+    const resetDialog = page.getByRole("dialog", { name: "Reset authenticator" });
+    await resetDialog.getByLabel("Current administrator password").fill("admin");
+    await resetDialog.getByRole("button", { name: "Generate new setup key" }).click();
+    await expect(resetDialog.getByRole("alert")).toBeVisible();
+    await resetDialog.getByLabel("Current administrator password").fill(newPassword);
+    await resetDialog.getByRole("button", { name: "Generate new setup key" }).click();
+    const replacement = await readEnrollment(page, "admin");
+    expect(replacement.secret.base32).not.toBe(original.secret.base32);
+    await page.getByLabel("Authenticator code").fill(replacement.generate({ timestamp }));
+    let releaseConfirmation;
+    const confirmationPending = new Promise((resolve) => { releaseConfirmation = resolve; });
+    await page.route(`${url}/api/admin/totp/confirm`, async (route) => {
+      await confirmationPending;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await confirmSetup.click();
+      await expect(page.getByRole("button", { name: "Close setup" })).toBeDisabled();
+      await page.keyboard.press("Escape");
+      await expect(confirmSetup).toBeVisible();
+    } finally {
+      releaseConfirmation();
+    }
+    await expect(page.getByText("Authenticator reset.", { exact: true })).toBeVisible();
+
+    await disable.click();
+    const disableDialog = page.getByRole("dialog", { name: "Disable authenticator" });
+    await disableDialog.getByLabel("Current administrator password").fill(newPassword);
+    await disableDialog.getByRole("button", { name: "Disable authenticator" }).click();
+    await expect(page.getByText("Authenticator disabled. Use your administrator password to sign in.")).toBeVisible();
+    await expect(enable).toBeVisible();
+    await expect(reset).toBeHidden();
+    await signOutFromProfile(page);
+    await page.getByRole("link", { name: "Administrator sign-in" }).click();
+    await page.getByLabel("Username").fill("admin");
+    await page.getByLabel("Password").fill(newPassword);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(enable).toBeVisible();
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("admin manages a user and switches their own account to authenticator sign-in", async ({ page }) => {
   const dataDir = mkdtempSync(join(tmpdir(), "mermaid-auth-tests-"));
   let timestamp = 1700000000000;

@@ -70,6 +70,7 @@ if (loginForm) {
   const dialog = $("setup-dialog");
   const confirmForm = $("confirm-setup");
   const setupError = $("setup-error");
+  const closeSetup = $("close-setup");
   const image = dialog.querySelector("img");
   const key = dialog.querySelector("code");
   const removeDialog = $("remove-user-dialog");
@@ -77,14 +78,97 @@ if (loginForm) {
   const removeError = $("remove-user-error");
   const cancelRemove = $("cancel-remove-user");
   const confirmRemove = $("confirm-remove-user");
+  const credentialDialog = $("admin-credential-dialog");
+  const credentialForm = $("admin-credential-form");
+  const credentialError = $("admin-credential-error");
+  const submitCredential = $("submit-admin-credential");
+  const cancelCredential = $("cancel-admin-credential");
+  const credentialActions = {
+    reset: {
+      title: "Reset authenticator",
+      description: "Your current key stays active until you confirm a code from the new key.",
+      submit: "Generate new setup key",
+      path: "/api/admin/totp/reset",
+    },
+    disable: {
+      title: "Disable authenticator",
+      description: "You’ll use your administrator password to sign in after disabling the authenticator.",
+      submit: "Disable authenticator",
+      path: "/api/admin/totp/disable",
+    },
+    password: {
+      title: "Change administrator password",
+      description: "Use 12 to 256 characters for your new password.",
+      submit: "Change password",
+      path: "/api/admin/password",
+    },
+  };
+  let credentialAction;
+  let setupMode;
 
-  function openSetup({ username, secret, qr }, admin = false) {
+  function openSetup({ username, secret, qr }, mode = "user") {
+    setupMode = mode;
     $("setup-title").textContent = `Authenticator setup for ${username}`;
     image.src = qr;
     key.textContent = secret;
-    confirmForm.hidden = !admin;
+    confirmForm.hidden = mode === "user";
     dialog.showModal();
   }
+
+  function setAuthenticatorState(enrolled, message) {
+    $("admin-status").textContent = message;
+    $("enable-totp").hidden = enrolled;
+    $("reset-totp").hidden = !enrolled;
+    $("disable-totp").hidden = !enrolled;
+  }
+
+  for (const button of document.querySelectorAll("[data-admin-action]")) {
+    button.addEventListener("click", () => {
+      credentialAction = button.dataset.adminAction;
+      const { title, description, submit } = credentialActions[credentialAction];
+      const changingPassword = credentialAction === "password";
+      $("admin-credential-title").textContent = title;
+      $("admin-credential-description").textContent = description;
+      $("new-password-fields").hidden = !changingPassword;
+      credentialForm.elements.newPassword.required = changingPassword;
+      credentialForm.elements.confirmPassword.required = changingPassword;
+      submitCredential.textContent = submit;
+      submitCredential.className = credentialAction === "disable" ? "danger" : "primary";
+      credentialDialog.showModal();
+    });
+  }
+  cancelCredential.addEventListener("click", () => credentialDialog.close());
+  credentialDialog.addEventListener("cancel", (event) => {
+    if (submitCredential.disabled) event.preventDefault();
+  });
+  credentialDialog.addEventListener("close", () => {
+    credentialForm.reset();
+    showError(credentialError);
+  });
+  action(credentialForm, "submit", async () => {
+    const { password, newPassword, confirmPassword } = credentialForm.elements;
+    const body = { password: password.value };
+    if (credentialAction === "password") {
+      if (newPassword.value !== confirmPassword.value) throw new Error("The new passwords do not match.");
+      body.newPassword = newPassword.value;
+    }
+    cancelCredential.disabled = true;
+    try {
+      const result = await request(credentialActions[credentialAction].path, body);
+      credentialDialog.close();
+      if (credentialAction === "reset") openSetup(result, "reset");
+      else if (credentialAction === "disable") {
+        setAuthenticatorState(false, "Authenticator disabled. Use your administrator password to sign in.");
+        $("enable-totp").focus();
+      } else {
+        const status = $("admin-password-status");
+        status.textContent = "Administrator password changed.";
+        status.hidden = false;
+      }
+    } finally {
+      cancelCredential.disabled = false;
+    }
+  }, credentialError);
 
   function renderUsers(users) {
     const status = $("user-list-status");
@@ -167,15 +251,23 @@ if (loginForm) {
     await refreshUsers();
   });
   action($("enable-totp"), "click", async () => {
-    openSetup(await request("/api/admin/totp", {}), true);
+    openSetup(await request("/api/admin/totp", {}), "enable");
   });
   action(confirmForm, "submit", async () => {
-    await request("/api/admin/totp/confirm", Object.fromEntries(new FormData(confirmForm)));
-    $("admin-status").textContent = "Authenticator enabled.";
-    $("enable-totp").hidden = true;
-    dialog.close();
+    closeSetup.disabled = true;
+    try {
+      await request("/api/admin/totp/confirm", Object.fromEntries(new FormData(confirmForm)));
+      setAuthenticatorState(true, setupMode === "reset" ? "Authenticator reset." : "Authenticator enabled.");
+      dialog.close();
+      $("reset-totp").focus();
+    } finally {
+      closeSetup.disabled = false;
+    }
   }, setupError);
-  $("close-setup").addEventListener("click", () => dialog.close());
+  closeSetup.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", (event) => {
+    if (closeSetup.disabled) event.preventDefault();
+  });
   dialog.addEventListener("close", () => {
     image.removeAttribute("src");
     key.textContent = "";

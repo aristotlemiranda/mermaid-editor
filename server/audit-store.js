@@ -64,6 +64,9 @@ function describeAction({
     case "user_created": return `${actor} created user "${targetUsername}"`;
     case "user_removed": return `${actor} deleted user "${targetUsername}"`;
     case "admin_authenticator_enabled": return `${actor} enabled their authenticator`;
+    case "admin_authenticator_disabled": return `${actor} disabled their authenticator`;
+    case "admin_authenticator_reset": return `${actor} reset their authenticator`;
+    case "admin_password_changed": return `${actor} changed their password`;
     case "session_settings_updated": {
       const summary = `${actor} updated session settings`;
       return previousSettings && newSettings

@@ -153,6 +153,14 @@ export function createAccounts(dataDir) {
   return {
     adminUsername: admin.username,
     adminEnrolled: () => admin.totpSecret !== null,
+    verifyAdminPassword: (password) => matchesPassword(password, admin.passwordHash),
+    changeAdminPassword(password) {
+      if (typeof password !== "string" || password.length < 12 || password.length > 256 ||
+          !password.trim() || /[\r\n]/.test(password)) {
+        throw new WorkspaceError(400, "INVALID_NEW_PASSWORD", "Enter a new password of 12 to 256 characters on one line.");
+      }
+      updateAdmin({ passwordHash: hashAdminPassword(password) });
+    },
     listUsers: () => data.users.map(({ username }) => username).sort(),
     getUser,
     sessionConfig: () => config,
@@ -228,11 +236,14 @@ export function createAccounts(dataDir) {
       updateUser(user, { lastUsedTimeStep: step });
       return "user";
     },
-    enableAdminTotp(secret, otp, timestamp) {
-      const step = matchingStep({ ...admin, totpSecret: secret }, otp, timestamp);
+    setAdminTotp(secret, otp, timestamp) {
+      const step = matchingStep({ ...admin, totpSecret: secret, lastUsedTimeStep: null }, otp, timestamp);
       if (step === null) return false;
       updateAdmin({ totpSecret: secret, lastUsedTimeStep: step });
       return true;
+    },
+    disableAdminTotp() {
+      updateAdmin({ totpSecret: null, lastUsedTimeStep: null });
     },
   };
 }

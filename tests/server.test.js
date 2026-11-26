@@ -846,6 +846,101 @@ test("admin OTP activation persists across restart and disables password-only si
   assert.equal(readAdmin().totpSecret, replacement.body.secret);
 });
 
+test("admin can replace the default password while authenticator sign-in is enabled", async (t) => {
+  const timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const changePath = `${url}/api/admin/password`;
+  const newPassword = "a replacement admin password";
+  const change = (password, replacement = newPassword) => adminJson(changePath, {
+    method: "POST", body: { password, newPassword: replacement },
+  });
+  const setup = await adminJson(`${url}/api/admin/totp`, { method: "POST", body: {} });
+  const otp = new TOTP({ secret: setup.body.secret }).generate({ timestamp });
+  assert.equal((await adminJson(`${url}/api/admin/totp/confirm`, {
+    method: "POST", body: { otp },
+  })).response.status, 200);
+
+  assert.equal((await change("wrong")).body.code, "INVALID_ADMIN_PASSWORD");
+  assert.equal((await change("admin", "short")).body.code, "INVALID_NEW_PASSWORD");
+  assert.equal((await change("admin", `${newPassword}\n`)).body.code, "INVALID_NEW_PASSWORD");
+  assert.equal((await change("admin")).response.status, 200);
+  const adminFile = readFileSync(join(root, "data", "admin.json"), "utf8");
+  assert.equal(adminFile.includes(newPassword), false);
+  assert.equal(JSON.parse(adminFile).totpSecret, setup.body.secret);
+  const login = (password) => json(`${url}/api/auth/admin-login`, {
+    method: "POST", body: { username: "admin", password },
+  });
+  assert.equal((await login(newPassword)).response.status, 401);
+  const disable = (password) => adminJson(`${url}/api/admin/totp/disable`, {
+    method: "POST", body: { password },
+  });
+  assert.equal((await disable("admin")).body.code, "INVALID_ADMIN_PASSWORD");
+  assert.equal((await disable(newPassword)).response.status, 200);
+  assert.equal((await adminJson(`${url}/api/auth/session`)).response.status, 200);
+  const disabled = JSON.parse(readFileSync(join(root, "data", "admin.json"), "utf8"));
+  assert.equal(disabled.totpSecret, null);
+  assert.equal(disabled.lastUsedTimeStep, null);
+  assert.equal((await login("admin")).response.status, 401);
+  assert.equal((await login(newPassword)).response.status, 200);
+
+  const audit = readFileSync(join(root, "data", "audit-2023-11-15.json"), "utf8");
+  assert.equal(audit.includes(newPassword), false);
+  assert.deepEqual(JSON.parse(audit).map(({ action }) => action), [
+    "login", "admin_authenticator_enabled", "admin_password_changed", "admin_authenticator_disabled", "login",
+  ]);
+});
+
+test("admin authenticator reset requires the current password and confirmed replacement code", async (t) => {
+  let timestamp = 1700000000000;
+  const { root, url, json: adminJson } = await fixture(t, { now: () => timestamp });
+  const setupPath = `${url}/api/admin/totp`;
+  const readAdmin = () => JSON.parse(readFileSync(join(root, "data", "admin.json"), "utf8"));
+  const confirm = (otp) => adminJson(`${setupPath}/confirm`, { method: "POST", body: { otp } });
+  const setup = await adminJson(setupPath, { method: "POST", body: {} });
+  const original = new TOTP({ secret: setup.body.secret });
+  assert.equal((await confirm(original.generate({ timestamp }))).response.status, 200);
+
+  const resetPath = `${setupPath}/reset`;
+  assert.equal((await json(resetPath, { method: "POST", body: { password: "admin" } })).response.status, 401);
+  const user = await adminJson(`${url}/api/admin/users`, { method: "POST", body: { username: "alice" } });
+  const userLogin = await json(`${url}/api/auth/login`, {
+    method: "POST", body: { username: "alice", otp: new TOTP({ secret: user.body.secret }).generate({ timestamp }) },
+  });
+  assert.equal((await json(resetPath, {
+    method: "POST", headers: { Cookie: sessionCookie(userLogin) }, body: { password: "admin" },
+  })).response.status, 403);
+  const reset = (body) => adminJson(resetPath, { method: "POST", body });
+  assert.equal((await reset({})).body.code, "INVALID_ADMIN_PASSWORD");
+  assert.equal((await reset({ password: "wrong" })).body.code, "INVALID_ADMIN_PASSWORD");
+  const expired = await reset({ password: "admin" });
+  assert.equal(expired.response.status, 201);
+  timestamp += 10 * 60 * 1000;
+  const expiredCode = new TOTP({ secret: expired.body.secret }).generate({ timestamp });
+  assert.equal((await confirm(expiredCode)).body.code, "SETUP_EXPIRED");
+  assert.equal(readAdmin().totpSecret, setup.body.secret);
+  const pending = await reset({ password: "admin" });
+  assert.equal(pending.response.status, 201);
+  assert.notEqual(pending.body.secret, setup.body.secret);
+  const replacement = new TOTP({ secret: pending.body.secret });
+  assert.equal(readAdmin().totpSecret, setup.body.secret);
+  assert.equal((await confirm("wrong")).response.status, 401);
+  assert.equal(readAdmin().totpSecret, setup.body.secret);
+  assert.equal((await confirm(replacement.generate({ timestamp }))).response.status, 200);
+  assert.equal(readAdmin().totpSecret, pending.body.secret);
+  assert.equal(readAdmin().lastUsedTimeStep, Math.floor(timestamp / 30000));
+  const login = (otp) => json(`${url}/api/auth/admin-login`, {
+    method: "POST", body: { username: "admin", otp },
+  });
+  assert.equal((await login(replacement.generate({ timestamp }))).response.status, 401);
+  do {
+    timestamp += 30000;
+  } while (replacement.validate({ token: original.generate({ timestamp }), timestamp, window: 1 }) !== null);
+  assert.equal((await login(original.generate({ timestamp }))).response.status, 401);
+  assert.equal((await login(replacement.generate({ timestamp }))).response.status, 200);
+  const audit = JSON.parse(readFileSync(join(root, "data", "audit-2023-11-15.json"), "utf8"));
+  assert.equal(audit.filter(({ action }) => action === "admin_authenticator_reset").length, 1);
+});
+
 test("repeated failed sign-ins are throttled", async (t) => {
   const { url } = await fixture(t, { authenticate: false });
   for (let attempt = 0; attempt < 10; attempt++) {

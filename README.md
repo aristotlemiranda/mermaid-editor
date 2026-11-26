@@ -49,7 +49,13 @@ HTTPS requires `openssl` on your `PATH`. On first use, the service creates a loc
 1. Open [Administrator sign-in](http://127.0.0.1:5173/admin/login) and use `admin` for both the username and password on a fresh setup.
 2. Enter a username and select **Create user**. The panel displays that person's setup QR and manual key. Scan it in an authenticator that supports TOTP, such as Google Authenticator, Microsoft Authenticator, or Authy. For manual entry, choose a time-based account with six digits and a 30-second period. Use **Show setup QR** to reopen enrollment details for an existing user.
 3. The user opens [Sign in](http://127.0.0.1:5173/login) and enters their username and the current six-digit code. Their account does not have a password. Usernames are case-insensitive and are stored in lowercase. Use 1 to 40 letters, digits, dots, underscores, or hyphens, starting with a letter or digit.
-4. To enroll the administrator, select **Enable authenticator** in the **Admin Console**. Scan the administrator's own QR and confirm a current code within ten minutes. After confirmation the administrator uses username and OTP to sign in, and the bootstrap password stops working. If signing out immediately after confirmation, wait for a new code before signing in.
+4. To enroll the administrator, select **Enable authenticator** in the **Admin Console**. Scan the administrator's own QR and confirm a current code within ten minutes. Once enabled, administrator sign-in uses the username and authenticator code. If signing out immediately after confirmation, wait for a new code before signing in.
+
+The **Administrator authenticator** section in the **Admin Console** also offers these actions while signed in:
+
+- **Change administrator password** replaces the current password, including the initial `admin` password. Enter the current password and choose a new one of 12 to 256 characters. With the authenticator enabled, the password is used to confirm changes in the console.
+- **Reset authenticator** requires the current administrator password and generates a new QR and setup key. Confirm a code from the new key within ten minutes to replace the old one. The current authenticator keeps working until confirmation.
+- **Disable authenticator** requires the current administrator password and restores password sign-in using that password.
 
 To remove a user, select **Remove** beside their name and confirm. This deletes their account from `users.json` and ends their session. The shared Drafts and Saved folders remain available to other users. If you create the same username again, the user must scan their new authenticator QR.
 

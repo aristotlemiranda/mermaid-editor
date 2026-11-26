@@ -62,6 +62,21 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
   const sessions = new Map();
   const loginAttempts = attemptLimit(now);
   const setupAttempts = attemptLimit(now);
+  const passwordAttempts = attemptLimit(now);
+
+  function requireAdminPassword(password) {
+    passwordAttempts.check();
+    if (!accounts.verifyAdminPassword(password)) {
+      passwordAttempts.fail();
+      throw new WorkspaceError(401, "INVALID_ADMIN_PASSWORD", "The current administrator password is incorrect.");
+    }
+  }
+
+  function startAdminEnrollment(session, reset = false) {
+    const secret = newSecret();
+    session.pending = { secret, reset, expiresAt: now() + setupLifetime };
+    return enrollment(accounts.adminUsername, secret);
+  }
 
   function getSession(request, { allowRenewal = false } = {}) {
     const token = sessionToken(request);
@@ -207,20 +222,40 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
       if (!user) throw new WorkspaceError(404, "NOT_FOUND", "That user does not exist.");
       return send(200, await enrollment(user.username, user.totpSecret));
     }
-    if (method === "POST" && ["/api/admin/totp", "/api/admin/totp/confirm"].includes(path)) {
+    if (method === "POST" && path === "/api/admin/password") {
+      requireAdminPassword(body.password);
+      accounts.changeAdminPassword(body.newPassword);
+      delete session.pending;
+      audit.record(session.identity, "admin_password_changed");
+      return send(200, {});
+    }
+    if (method === "POST" && ["/api/admin/totp/reset", "/api/admin/totp/disable"].includes(path)) {
+      requireAdminPassword(body.password);
+      if (!accounts.adminEnrolled()) {
+        throw new WorkspaceError(409, "TOTP_DISABLED", "The administrator authenticator is already disabled.");
+      }
+      if (path === "/api/admin/totp/reset")
+        return send(201, await startAdminEnrollment(session, true));
+      accounts.disableAdminTotp();
+      delete session.pending;
+      audit.record(session.identity, "admin_authenticator_disabled");
+      return send(200, {});
+    }
+    if (method === "POST" && path === "/api/admin/totp") {
       if (accounts.adminEnrolled())
         throw new WorkspaceError(409, "TOTP_ENABLED", "The administrator already uses an authenticator.");
-      if (path === "/api/admin/totp") {
-        const secret = newSecret();
-        session.pending = { secret, expiresAt: now() + setupLifetime };
-        return send(201, await enrollment(accounts.adminUsername, secret));
-      }
-      if (!session.pending || session.pending.expiresAt <= now()) {
+      return send(201, await startAdminEnrollment(session));
+    }
+    if (method === "POST" && path === "/api/admin/totp/confirm") {
+      const { pending } = session;
+      if (accounts.adminEnrolled() && !pending?.reset)
+        throw new WorkspaceError(409, "TOTP_ENABLED", "The administrator already uses an authenticator.");
+      if (!pending || pending.expiresAt <= now()) {
         delete session.pending;
         throw new WorkspaceError(400, "SETUP_EXPIRED", "Start authenticator setup again.");
       }
       setupAttempts.check();
-      if (!accounts.enableAdminTotp(session.pending.secret, body.otp, now())) {
+      if (!accounts.setAdminTotp(pending.secret, body.otp, now())) {
         setupAttempts.fail();
         throw invalidLogin();
       }
@@ -228,7 +263,7 @@ export function createAuth(dataDir, now = Date.now, audit = createAuditStore(dat
       for (const [token, other] of sessions) {
         if (other !== session && other.identity.role === "admin") sessions.delete(token);
       }
-      audit.record(session.identity, "admin_authenticator_enabled");
+      audit.record(session.identity, pending.reset ? "admin_authenticator_reset" : "admin_authenticator_enabled");
       return send(200, {});
     }
     return false;
